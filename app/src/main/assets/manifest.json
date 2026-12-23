@@ -1,0 +1,11 @@
+{
+  "name": "قبعة القش POS",
+  "short_name": "قبعة القش",
+  "description": "نظام الكاشير وإدارة الفرن البلدي والمحل بدون إنترنت",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f5f7",
+  "theme_color": "#b91c1c"
+}
