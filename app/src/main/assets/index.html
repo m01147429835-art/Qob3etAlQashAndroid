@@ -620,6 +620,8 @@ input, select, textarea{
     <div class="top-controls">
       <span id="netStatusBadge" class="pill" style="cursor:default;background:rgba(21,128,61,.35);border-color:#4ade80" title="يعمل أونلاين وأوفلاين">🌐 أونلاين / أوفلاين ✓</span>
       <span id="mgrProfitBadge" class="pill profit-pill hidden" data-action="openTab" data-arg="reports" title="صافي ربح اليوم للمدير">📈 صافي ربح اليوم: 0.00 ج.م</span>
+      <button id="accountsMgrBtn" class="pill hidden" type="button" data-action="openAccountsManager">👥 الحسابات</button>
+      <button id="clientLogoutBtn" class="pill hidden" type="button" data-action="logoutSubscription">🚪 خروج</button>
       <button id="roleBtn" class="pill" type="button" data-action="toggleRoleModal">🔒 وضع الكاشير</button>
       <button id="themeBtn" class="pill" type="button" data-action="toggleTheme">🌙 الليلي</button>
     </div>
@@ -3553,22 +3555,63 @@ input, select, textarea{
 
   }
 
-  // نظام الاشتراك الشهري المحلي: مستقل عن بيانات التشغيل الحالية حتى لا تتأثر بيانات المحل.
+  // نظام الحسابات والاشتراكات المحلي: حساب رئيسي للمالك يمكنه إنشاء وإدارة مئات حسابات العملاء.
   const SUBSCRIPTION_KEY = 'qob3et_pos_subscription_v1';
+  const ACCOUNTS_KEY = 'qob3et_pos_accounts_v2';
   let subscriptionUnlocked = false;
+  let currentAccount = null; // { username, role: 'owner'|'user', displayName }
+  let pendingDeleteUser = null;
+  let pendingDeleteTimer = null;
 
-  function subscriptionRead(){
-    try { return JSON.parse(localStorage.getItem(SUBSCRIPTION_KEY) || 'null'); }
-    catch(e) { return null; }
-  }
-  function subscriptionDatePlusMonth(base){
+  function subscriptionDatePlusMonths(base, months){
     const d = new Date((base || todayISO()) + 'T12:00:00');
     const day = d.getDate();
     d.setDate(1);
-    d.setMonth(d.getMonth() + 1);
+    d.setMonth(d.getMonth() + Math.max(1, Math.floor(Number(months) || 1)));
     const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
     d.setDate(Math.min(day, last));
     return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  }
+  function subscriptionDatePlusMonth(base){
+    return subscriptionDatePlusMonths(base, 1);
+  }
+  function accountsRead(){
+    try {
+      const raw = localStorage.getItem(ACCOUNTS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (!Array.isArray(parsed.users)) parsed.users = [];
+          return parsed;
+        }
+      }
+      // ترحيل تلقائي من النظام القديم (حساب واحد) إلى حساب رئيسي دون فقدان البيانات.
+      const legacy = JSON.parse(localStorage.getItem(SUBSCRIPTION_KEY) || 'null');
+      if (legacy && legacy.username && legacy.password) {
+        const migrated = {
+          owner: { username: legacy.username, password: legacy.password, createdAt: legacy.createdAt || todayISO() },
+          users: []
+        };
+        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(migrated));
+        return migrated;
+      }
+    } catch (e) {}
+    return { owner: null, users: [] };
+  }
+  function accountsSave(data){
+    try {
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(data));
+      return true;
+    } catch (e) {
+      toast('تعذر حفظ الحسابات في الذاكرة المحلية.', 'err');
+      return false;
+    }
+  }
+  function updateOwnerHeaderBtn(){
+    const mgrBtn = document.getElementById('accountsMgrBtn');
+    if (mgrBtn) mgrBtn.classList.toggle('hidden', !currentAccount || currentAccount.role !== 'owner');
+    const logoutBtn = document.getElementById('clientLogoutBtn');
+    if (logoutBtn) logoutBtn.classList.toggle('hidden', !currentAccount || currentAccount.role !== 'user');
   }
   function subscriptionScreen(){
     let wrap = document.getElementById('subscriptionGate');
@@ -3578,69 +3621,309 @@ input, select, textarea{
       wrap.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,.97);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto;font-family:inherit;direction:rtl;color:#111827';
       document.body.appendChild(wrap);
     }
-    const sub = subscriptionRead();
-    const first = !sub || !sub.username || !sub.password || !sub.endDate;
-    const expired = !!sub && todayISO() > sub.endDate;
-    const remaining = sub && !expired ? Math.max(0, Math.ceil((new Date(sub.endDate+'T23:59:59')-new Date())/86400000)) : 0;
+    const store = accountsRead();
+    const first = !store.owner || !store.owner.username || !store.owner.password;
     wrap.innerHTML = `<div style="width:min(100%,430px);background:#fff;border-radius:18px;padding:22px;box-shadow:0 20px 60px #0008">
       <div style="text-align:center;font-size:32px">🔐</div>
       <h2 style="text-align:center;margin:6px 0 4px;color:#991b1b">قبعة القش POS</h2>
-      <p style="text-align:center;color:#64748b;margin:0 0 16px">${first?'إعداد حساب الاشتراك لأول مرة':'تسجيل الدخول للاشتراك الشهري'}</p>
+      <p style="text-align:center;color:#64748b;margin:0 0 16px">${first ? 'إنشاء الحساب الرئيسي (المدير) لأول مرة' : 'تسجيل الدخول (الحساب الرئيسي أو حساب عميل)'}</p>
       ${first ? `<form id="subscriptionSetupForm">
-        <label style="display:block;margin:10px 0 5px">اسم المستخدم</label><input id="subNewUser" required autocomplete="username" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
+        <label style="display:block;margin:10px 0 5px">اسم المستخدم الرئيسي</label><input id="subNewUser" required autocomplete="username" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
         <label style="display:block;margin:10px 0 5px">كلمة المرور</label><input id="subNewPass" type="password" required minlength="4" autocomplete="new-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
         <label style="display:block;margin:10px 0 5px">تأكيد كلمة المرور</label><input id="subConfirmPass" type="password" required minlength="4" autocomplete="new-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
-        <p style="font-size:13px;color:#64748b">سيبدأ الاشتراك لمدة شهر من اليوم، ويمكن تجديده قبل الانتهاء أو بعده.</p>
-        <button style="width:100%;padding:13px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px">إنشاء الحساب وبدء الاشتراك</button>
+        <p style="font-size:13px;color:#64748b">بعد إنشاء الحساب الرئيسي يمكنك الدخول وإنشاء وتجديد مئات حسابات العملاء بحرية.</p>
+        <button style="width:100%;padding:13px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px">إنشاء الحساب الرئيسي والدخول</button>
       </form>` : `<form id="subscriptionLoginForm">
         <label style="display:block;margin:10px 0 5px">اسم المستخدم</label><input id="subLoginUser" required autocomplete="username" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
         <label style="display:block;margin:10px 0 5px">كلمة المرور</label><input id="subLoginPass" type="password" required autocomplete="current-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
-        <p style="font-size:13px;color:${expired?'#b91c1c':'#166534'}">${expired?'انتهى الاشتراك بتاريخ '+esc(sub.endDate)+'. يرجى التجديد.':'تاريخ انتهاء الاشتراك: '+esc(sub.endDate)+' • المتبقي '+remaining+' يوم'}</p>
-        <button style="width:100%;padding:13px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px">دخول البرنامج</button>
+        <button style="width:100%;padding:13px;margin-top:12px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px">دخول البرنامج</button>
       </form>
-      <details style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px"><summary style="cursor:pointer;color:#334155;font-weight:700">تجديد الاشتراك</summary>
-        <p style="font-size:13px;color:#64748b">أدخل بيانات الحساب لتجديد الاشتراك شهراً إضافياً.</p>
-        <form id="subscriptionRenewForm">
-          <label style="display:block;margin:8px 0 5px">اسم المستخدم</label><input id="subRenewUser" required style="box-sizing:border-box;width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:9px">
-          <label style="display:block;margin:8px 0 5px">كلمة المرور</label><input id="subRenewPass" type="password" required style="box-sizing:border-box;width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:9px">
-          <button style="width:100%;padding:11px;margin-top:10px;border:0;border-radius:9px;background:#15803d;color:white;font-weight:700">تجديد شهر إضافي</button>
-        </form>
-      </details>`}
+      <p style="font-size:12px;color:#64748b;text-align:center;margin:12px 0 0">الحسابات المسجلة على هذا الجهاز: <b>${store.users.length}</b> عميل</p>`}
       <p id="subscriptionMessage" role="alert" style="color:#b91c1c;text-align:center;margin:12px 0 0;font-size:13px"></p>
-      <p style="color:#94a3b8;text-align:center;font-size:11px;margin:14px 0 0">نظام محلي يعمل دون إنترنت • بيانات الاشتراك محفوظة على هذا الجهاز</p>
+      <p style="color:#94a3b8;text-align:center;font-size:11px;margin:14px 0 0">نظام محلي يعمل دون إنترنت • بيانات الحسابات محفوظة على هذا الجهاز</p>
     </div>`;
     const msg = t => { const el=document.getElementById('subscriptionMessage'); if(el) el.textContent=t; };
     const setup = document.getElementById('subscriptionSetupForm');
     if (setup) setup.onsubmit = e => {
       e.preventDefault();
-      const username=document.getElementById('subNewUser').value.trim();
-      const password=document.getElementById('subNewPass').value;
-      if(password !== document.getElementById('subConfirmPass').value){ msg('كلمتا المرور غير متطابقتين.'); return; }
-      if(username.length<3 || password.length<4){ msg('اسم المستخدم 3 أحرف على الأقل وكلمة المرور 4 أحرف على الأقل.'); return; }
-      localStorage.setItem(SUBSCRIPTION_KEY,JSON.stringify({username,password,endDate:subscriptionDatePlusMonth(todayISO()),createdAt:todayISO()}));
-      subscriptionUnlocked=true; wrap.remove(); toast('تم إنشاء الحساب وتفعيل الاشتراك لمدة شهر.','ok');
+      const username = document.getElementById('subNewUser').value.trim();
+      const password = document.getElementById('subNewPass').value;
+      if (password !== document.getElementById('subConfirmPass').value) { msg('كلمتا المرور غير متطابقتين.'); return; }
+      if (username.length < 3 || password.length < 4) { msg('اسم المستخدم 3 أحرف على الأقل وكلمة المرور 4 أحرف على الأقل.'); return; }
+      const next = { owner: { username, password, createdAt: todayISO() }, users: [] };
+      if (!accountsSave(next)) return;
+      currentAccount = { username, role: 'owner', displayName: 'الحساب الرئيسي' };
+      subscriptionUnlocked = true;
+      updateOwnerHeaderBtn();
+      wrap.remove();
+      toast('تم إنشاء الحساب الرئيسي. اضغط «👥 الحسابات» لإضافة حسابات العملاء.', 'ok');
     };
     const login = document.getElementById('subscriptionLoginForm');
     if (login) login.onsubmit = e => {
-      e.preventDefault(); const u=document.getElementById('subLoginUser').value.trim(); const pw=document.getElementById('subLoginPass').value;
-      const current=subscriptionRead();
-      if(!current || u!==current.username || pw!==current.password){ msg('اسم المستخدم أو كلمة المرور غير صحيحة.'); return; }
-      if(todayISO()>current.endDate){ msg('انتهى الاشتراك. استخدم قسم تجديد الاشتراك.'); return; }
-      subscriptionUnlocked=true; wrap.remove(); toast('تم تسجيل الدخول بنجاح.','ok');
-    };
-    const renew = document.getElementById('subscriptionRenewForm');
-    if (renew) renew.onsubmit = e => {
-      e.preventDefault(); const current=subscriptionRead();
-      const u=document.getElementById('subRenewUser').value.trim(); const pw=document.getElementById('subRenewPass').value;
-      if(!current || u!==current.username || pw!==current.password){ msg('بيانات الحساب غير صحيحة، لم يتم التجديد.'); return; }
-      const start = current.endDate > todayISO() ? current.endDate : todayISO();
-      current.endDate=subscriptionDatePlusMonth(start);
-      localStorage.setItem(SUBSCRIPTION_KEY,JSON.stringify(current));
-      msg('تم التجديد بنجاح حتى '+current.endDate+'.');
-      toast('تم تجديد الاشتراك لمدة شهر إضافي.','ok');
-      setTimeout(()=>subscriptionScreen(),700);
+      e.preventDefault();
+      const u = document.getElementById('subLoginUser').value.trim();
+      const pw = document.getElementById('subLoginPass').value;
+      const cur = accountsRead();
+      if (cur.owner && u === cur.owner.username && pw === cur.owner.password) {
+        currentAccount = { username: cur.owner.username, role: 'owner', displayName: 'الحساب الرئيسي' };
+        subscriptionUnlocked = true;
+        updateOwnerHeaderBtn();
+        wrap.remove();
+        toast('مرحباً بك في الحساب الرئيسي. يمكنك إدارة الحسابات من زر «👥 الحسابات».', 'ok');
+        return;
+      }
+      const user = cur.users.find(x => x.username === u && x.password === pw);
+      if (!user) { msg('اسم المستخدم أو كلمة المرور غير صحيحة.'); return; }
+      if (user.active === false) { msg('هذا الحساب موقوف مؤقتاً. تواصل مع الإدارة.'); return; }
+      if (todayISO() > user.endDate) { msg('انتهى اشتراك هذا الحساب بتاريخ ' + user.endDate + '. تواصل مع الإدارة للتجديد.'); return; }
+      currentAccount = { username: user.username, role: 'user', displayName: user.displayName || user.username };
+      subscriptionUnlocked = true;
+      updateOwnerHeaderBtn();
+      wrap.remove();
+      toast('تم تسجيل الدخول بنجاح (' + currentAccount.displayName + ').', 'ok');
     };
   }
+
+  function renderAccountsManagerList(){
+    const box = document.getElementById('accountsListWrap');
+    if (!box) return;
+    const store = accountsRead();
+    const q = (document.getElementById('accountsSearch')?.value || '').trim().toLowerCase();
+    const today = todayISO();
+    const activeCount = store.users.filter(u => u.active !== false && u.endDate >= today).length;
+    const expiredCount = store.users.filter(u => u.endDate < today).length;
+    const statEl = document.getElementById('accountsStatsText');
+    if (statEl) statEl.innerHTML = `الإجمالي: <b>${store.users.length}</b> • نشط: <b class="green">${activeCount}</b> • منتهي: <b class="red">${expiredCount}</b>`;
+
+    const filtered = store.users.filter(u => {
+      if (!q) return true;
+      return (u.username || '').toLowerCase().includes(q) || (u.displayName || '').toLowerCase().includes(q);
+    });
+    if (!filtered.length) {
+      box.innerHTML = `<div class="muted" style="text-align:center;padding:16px">${store.users.length ? 'لا توجد حسابات مطابقة للبحث.' : 'لا توجد حسابات عملاء بعد — أضف أول عميل من الأعلى.'}</div>`;
+      return;
+    }
+    box.innerHTML = `
+      <div class="table-wrap" style="max-height:300px;overflow:auto">
+        <table>
+          <thead><tr><th>المستخدم</th><th>الاسم</th><th>الانتهاء</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+          <tbody>
+            ${filtered.map(u => {
+              const expired = u.endDate < today;
+              const disabled = u.active === false;
+              const statusBadge = disabled
+                ? '<span class="badge badge-gray">موقوف</span>'
+                : (expired ? '<span class="badge badge-red">منتهي</span>' : '<span class="badge badge-green">نشط</span>');
+              return `<tr>
+                <td><b>${esc(u.username)}</b></td>
+                <td>${esc(u.displayName || '-')}</td>
+                <td style="white-space:nowrap">${esc(u.endDate)}</td>
+                <td>${statusBadge}</td>
+                <td style="white-space:nowrap">
+                  <div class="row" style="gap:4px;flex-wrap:nowrap">
+                    <button type="button" class="btn btn-sm btn-success" data-action="renewClientAccount" data-arg="${esc(u.username)}">+1 شهر</button>
+                    <button type="button" class="btn btn-sm btn-warning" data-action="toggleClientAccount" data-arg="${esc(u.username)}">${disabled ? 'تفعيل' : 'إيقاف'}</button>
+                    <button type="button" class="btn btn-sm btn-danger" data-action="deleteClientAccount" data-arg="${esc(u.username)}">${pendingDeleteUser === u.username ? 'تأكيد؟' : 'حذف'}</button>
+                  </div>
+                </td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  window.openAccountsManager = function(){
+    if (!currentAccount || currentAccount.role !== 'owner') {
+      toast('إدارة الحسابات متاحة للحساب الرئيسي فقط.', 'warn');
+      return;
+    }
+    pendingDeleteUser = null;
+    openModal(`
+      <div class="row between" style="margin-bottom:8px">
+        <h3 style="margin:0">👥 إدارة حسابات العملاء</h3>
+        <button class="btn btn-sm btn-secondary" type="button" data-action="closeModal">✕</button>
+      </div>
+      <div id="accountsStatsText" class="muted" style="font-size:.84rem;margin-bottom:8px"></div>
+      <div class="panel" style="padding:10px;margin-bottom:10px;background:var(--surface-2)">
+        <div class="grid-2" style="gap:8px">
+          <div><label class="fld">اسم المستخدم</label><input id="newClientUser" placeholder="مثال: client01"></div>
+          <div><label class="fld">كلمة المرور</label><input id="newClientPass" placeholder="4 أحرف على الأقل"></div>
+          <div><label class="fld">اسم العميل (اختياري)</label><input id="newClientName" placeholder="اسم المحل أو العميل"></div>
+          <div><label class="fld">مدة الاشتراك (شهور)</label><input id="newClientMonths" type="number" min="1" step="1" value="1"></div>
+        </div>
+        <div class="row between" style="margin-top:8px">
+          <button class="btn btn-sm btn-primary" type="button" data-action="addClientAccount">+ إنشاء حساب عميل</button>
+          <button class="btn btn-sm btn-secondary" type="button" data-action="exportAccountsBackup">💾 نسخ الحسابات</button>
+        </div>
+      </div>
+      <input id="accountsSearch" placeholder="بحث باسم المستخدم أو اسم العميل..." oninput="window.renderAccountsManagerList()" style="margin-bottom:8px">
+      <div id="accountsListWrap"></div>
+      <p class="muted" style="font-size:.78rem;margin:8px 0 0">الحسابات محفوظة محلياً على هذا الجهاز؛ لنقلها لجهاز آخر استخدم «نسخ الحسابات» ثم «استيراد حسابات JSON».</p>
+      <div class="row between" style="margin-top:10px">
+        <label class="btn btn-sm btn-info" style="cursor:pointer;margin:0">
+          📂 استيراد حسابات JSON
+          <input type="file" accept=".json" hidden onchange="window.importAccountsBackup(event)">
+        </label>
+        <button class="btn btn-sm btn-danger" type="button" data-action="logoutSubscription">🚪 تسجيل الخروج</button>
+      </div>
+    `);
+    renderAccountsManagerList();
+  };
+
+  window.renderAccountsManagerList = renderAccountsManagerList;
+
+  window.addClientAccount = function(){
+    if (!currentAccount || currentAccount.role !== 'owner') return;
+    const username = (document.getElementById('newClientUser')?.value || '').trim();
+    const password = document.getElementById('newClientPass')?.value || '';
+    const displayName = (document.getElementById('newClientName')?.value || '').trim();
+    const months = Math.max(1, Math.floor(Number(document.getElementById('newClientMonths')?.value || 1)));
+    if (username.length < 3 || password.length < 4) {
+      toast('اسم المستخدم 3 أحرف على الأقل وكلمة المرور 4 أحرف على الأقل.', 'warn');
+      return;
+    }
+    const store = accountsRead();
+    if ((store.owner && store.owner.username === username) || store.users.some(u => u.username === username)) {
+      toast('اسم المستخدم موجود بالفعل، اختر اسماً آخر.', 'warn');
+      return;
+    }
+    store.users.unshift({
+      username,
+      password,
+      displayName: displayName || username,
+      endDate: subscriptionDatePlusMonths(todayISO(), months),
+      createdAt: todayISO(),
+      active: true
+    });
+    if (accountsSave(store)) {
+      document.getElementById('newClientUser').value = '';
+      document.getElementById('newClientPass').value = '';
+      document.getElementById('newClientName').value = '';
+      document.getElementById('newClientMonths').value = '1';
+      renderAccountsManagerList();
+      toast(`تم إنشاء الحساب «${username}» لمدة ${months} شهر ✓`, 'ok');
+    }
+  };
+
+  window.renewClientAccount = function(username){
+    if (!currentAccount || currentAccount.role !== 'owner') return;
+    const store = accountsRead();
+    const user = store.users.find(u => u.username === username);
+    if (!user) return;
+    const start = user.endDate > todayISO() ? user.endDate : todayISO();
+    user.endDate = subscriptionDatePlusMonths(start, 1);
+    user.active = true;
+    if (accountsSave(store)) {
+      renderAccountsManagerList();
+      toast(`تم تجديد «${username}» حتى ${user.endDate} ✓`, 'ok');
+    }
+  };
+
+  window.toggleClientAccount = function(username){
+    if (!currentAccount || currentAccount.role !== 'owner') return;
+    const store = accountsRead();
+    const user = store.users.find(u => u.username === username);
+    if (!user) return;
+    user.active = user.active === false ? true : false;
+    if (accountsSave(store)) {
+      renderAccountsManagerList();
+      toast(user.active ? `تم تفعيل «${username}»` : `تم إيقاف «${username}»`, 'ok');
+    }
+  };
+
+  window.deleteClientAccount = function(username){
+    if (!currentAccount || currentAccount.role !== 'owner') return;
+    if (pendingDeleteUser !== username) {
+      pendingDeleteUser = username;
+      if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
+      pendingDeleteTimer = setTimeout(() => {
+        pendingDeleteUser = null;
+        renderAccountsManagerList();
+      }, 4000);
+      renderAccountsManagerList();
+      toast(`اضغط «تأكيد؟» لحذف الحساب «${username}»`, 'warn');
+      return;
+    }
+    if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
+    pendingDeleteUser = null;
+    const store = accountsRead();
+    store.users = store.users.filter(u => u.username !== username);
+    if (accountsSave(store)) {
+      renderAccountsManagerList();
+      toast(`تم حذف الحساب «${username}»`, 'ok');
+    }
+  };
+
+  window.exportAccountsBackup = function(){
+    if (!currentAccount || currentAccount.role !== 'owner') return;
+    const text = JSON.stringify(accountsRead(), null, 2);
+    const fileName = `qob3et-qash-accounts-${todayISO()}.json`;
+    if (window.Android && Android.saveTextFile) {
+      Android.saveTextFile(fileName, text, 'application/json');
+      toast('اختر مكان حفظ ملف الحسابات 💾', 'info');
+    } else {
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = fileName; a.click();
+      URL.revokeObjectURL(url);
+      toast('تم تصدير الحسابات بنجاح 💾', 'ok');
+    }
+  };
+
+  window.importAccountsBackup = function(event){
+    const file = event.target.files?.[0];
+    if (!file || !currentAccount || currentAccount.role !== 'owner') return;
+    const reader = new FileReader();
+    reader.onload = function(){
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (!parsed || !Array.isArray(parsed.users)) throw new Error('Invalid accounts');
+        const store = accountsRead();
+        if (parsed.owner && typeof parsed.owner.username === 'string' && parsed.owner.username.trim() && parsed.owner.password) {
+          store.owner = {
+            username: parsed.owner.username.trim(),
+            password: String(parsed.owner.password),
+            createdAt: parsed.owner.createdAt || todayISO()
+          };
+        }
+        const map = new Map(store.users.map(u => [u.username, u]));
+        parsed.users.forEach(u => {
+          if (u && typeof u.username === 'string' && u.username.trim() && u.password && typeof u.endDate === 'string' && u.endDate.trim()) {
+            const cleanUser = u.username.trim();
+            map.set(cleanUser, {
+              username: cleanUser,
+              password: String(u.password),
+              displayName: (u.displayName || cleanUser).toString().trim() || cleanUser,
+              endDate: u.endDate.trim(),
+              createdAt: u.createdAt || todayISO(),
+              active: u.active !== false
+            });
+          }
+        });
+        store.users = Array.from(map.values());
+        if (accountsSave(store)) {
+          renderAccountsManagerList();
+          toast(`تم استيراد الحسابات بنجاح (الإجمالي: ${store.users.length}) ✓`, 'ok');
+        }
+      } catch (e) {
+        toast('ملف الحسابات غير صالح', 'err');
+      }
+      event.target.value = '';
+    };
+    reader.readAsText(file);
+  };
+
+  window.logoutSubscription = function(){
+    if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
+    pendingDeleteUser = null;
+    closeModal();
+    subscriptionUnlocked = false;
+    currentAccount = null;
+    updateOwnerHeaderBtn();
+    subscriptionScreen();
+  };
 
   function bootApp(){
     try { setupOnlineOfflineAndPWA(); } catch (e) {}
