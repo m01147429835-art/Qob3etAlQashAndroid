@@ -36,6 +36,7 @@ Qob3etAlQashAndroid/
 - توافق مع **Android 15 (API 35)** وتوزيع الحواف (`WindowInsets`) ودعم لوحة المفاتيح (`IME`).
 - مزامنة لون شريط التنقل السفلي مع الوضع الليلي والنهاري.
 - أيقونة متكيفة (Adaptive Icon) للأنظمة الحديثة + أيقونات PNG احتياطية لإصدارات Android 6 و7 (`minSdk 23`).
+- إدارة حسابات العملاء المتعددة (500+ حساب) محلياً أو **سحابياً عبر Supabase** — راجع [CLOUD_SETUP_AR.md](CLOUD_SETUP_AR.md) وملف [`supabase/schema.sql`](supabase/schema.sql).
 
 ## بناء APK
 
