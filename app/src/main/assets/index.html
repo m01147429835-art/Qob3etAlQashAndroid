@@ -3555,13 +3555,135 @@ input, select, textarea{
 
   }
 
-  // نظام الحسابات والاشتراكات المحلي: حساب رئيسي للمالك يمكنه إنشاء وإدارة مئات حسابات العملاء.
+  // نظام الحسابات والاشتراكات: يدعم الوضع المحلي والوضع السحابي (Supabase) لإدارة 500+ عميل عن بُعد.
   const SUBSCRIPTION_KEY = 'qob3et_pos_subscription_v1';
   const ACCOUNTS_KEY = 'qob3et_pos_accounts_v2';
+  const CLOUD_CONFIG_KEY = 'qob3et_pos_cloud_v1';
+  const CLOUD_CACHE_KEY = 'qob3et_pos_cloud_cache_v1';
+
+  // لتثبيت الربط السحابي تلقائياً داخل كل APK ترسله للعملاء، ضع بيانات Supabase العامة هنا فقط:
+  // مهم: استخدم مفتاح anon / publishable فقط، ولا تضع مفتاح service_role السري أبداً.
+  const DEFAULT_CLOUD_CONFIG = {
+    url: 'https://hjpzosjhabsdcbausnrk.supabase.co',
+    anonKey: 'sb_publishable_FlrQ5yE-3dt4nwa2cd-7IQ_LmFK9T7P'
+  };
+
   let subscriptionUnlocked = false;
   let currentAccount = null; // { username, role: 'owner'|'user', displayName }
+  let cloudOwnerAuth = null; // { username, password } — محفوظ في الذاكرة فقط أثناء الجلسة
+  let cloudUsersCache = [];
+  let cloudServerDate = null;
+  let cloudLoading = false;
   let pendingDeleteUser = null;
   let pendingDeleteTimer = null;
+  let pendingResetUser = null;
+
+  function normalizeCloudUrl(url){
+    return String(url || '').trim().replace(/\/+$/, '');
+  }
+  function cloudReadConfig(){
+    try {
+      const saved = JSON.parse(localStorage.getItem(CLOUD_CONFIG_KEY) || 'null');
+      if (saved && saved.url && saved.anonKey) {
+        return { url: normalizeCloudUrl(saved.url), anonKey: String(saved.anonKey).trim(), source: 'saved' };
+      }
+    } catch (e) {}
+    const defUrl = normalizeCloudUrl(DEFAULT_CLOUD_CONFIG.url);
+    const defKey = String(DEFAULT_CLOUD_CONFIG.anonKey || '').trim();
+    if (defUrl && defKey) return { url: defUrl, anonKey: defKey, source: 'default' };
+    return { url: '', anonKey: '', source: 'none' };
+  }
+  function isCloudEnabled(){
+    const cfg = cloudReadConfig();
+    return cfg.url.startsWith('https://') && cfg.anonKey.length > 10;
+  }
+  function cloudSaveConfig(url, anonKey){
+    const cleanUrl = normalizeCloudUrl(url);
+    const cleanKey = String(anonKey || '').trim();
+    if (!cleanUrl || !cleanKey) {
+      localStorage.removeItem(CLOUD_CONFIG_KEY);
+      return true;
+    }
+    try {
+      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify({ url: cleanUrl, anonKey: cleanKey }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function offlinePassDigest(input){
+    const str = String(input || '');
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      h1 ^= c;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= (c + i);
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    return ((h1 >>> 0).toString(16).padStart(8, '0')) + ((h2 >>> 0).toString(16).padStart(8, '0'));
+  }
+  function cloudCacheSave(account, rawPassword){
+    try {
+      localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify({
+        username: account.username,
+        displayName: account.displayName || account.username,
+        role: account.role,
+        endDate: account.endDate,
+        active: account.active !== false,
+        passHash: offlinePassDigest(account.username + ':' + rawPassword),
+        checkedAt: todayISO()
+      }));
+    } catch (e) {}
+  }
+  function cloudCacheRead(){
+    try { return JSON.parse(localStorage.getItem(CLOUD_CACHE_KEY) || 'null'); }
+    catch (e) { return null; }
+  }
+  async function cloudRpc(fnName, params, overrideCfg){
+    const cfg = overrideCfg || cloudReadConfig();
+    if (!cfg.url || !cfg.url.startsWith('https://') || !cfg.anonKey) {
+      const err = new Error('إعدادات السحابة غير مكتملة.');
+      err.config = true;
+      throw err;
+    }
+    const headers = {
+      'Content-Type': 'application/json',
+      'apikey': cfg.anonKey
+    };
+    if (cfg.anonKey.startsWith('eyJ')) {
+      headers['Authorization'] = 'Bearer ' + cfg.anonKey;
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+    try {
+      const res = await fetch(cfg.url + '/rest/v1/rpc/' + fnName, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(params || {}),
+        signal: controller ? controller.signal : undefined
+      });
+      let data = null;
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) {
+        const msg = (data && (data.message || data.hint || data.error)) || ('HTTP ' + res.status);
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || e.name === 'TypeError')) {
+        const netErr = new Error('تعذر الاتصال بالسيرفر السحابي. تحقق من الإنترنت.');
+        netErr.network = true;
+        throw netErr;
+      }
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   function subscriptionDatePlusMonths(base, months){
     const d = new Date((base || todayISO()) + 'T12:00:00');
@@ -3613,43 +3735,126 @@ input, select, textarea{
     const logoutBtn = document.getElementById('clientLogoutBtn');
     if (logoutBtn) logoutBtn.classList.toggle('hidden', !currentAccount || currentAccount.role !== 'user');
   }
-  function subscriptionScreen(){
-    let wrap = document.getElementById('subscriptionGate');
-    if (!wrap) {
-      wrap = document.createElement('div');
-      wrap.id = 'subscriptionGate';
-      wrap.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,.97);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto;font-family:inherit;direction:rtl;color:#111827';
-      document.body.appendChild(wrap);
-    }
-    const store = accountsRead();
-    const first = !store.owner || !store.owner.username || !store.owner.password;
+
+  function renderCloudSetupDetailsHtml(){
+    const cfg = cloudReadConfig();
+    if (cfg.source === 'default') return '';
+    return `
+      <details style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:10px;font-size:13px">
+        <summary style="cursor:pointer;color:#334155;font-weight:700">☁️ إعداد الربط السحابي (Supabase)</summary>
+        <p style="color:#64748b;margin:8px 0">أدخل رابط المشروع ومفتاح <b>anon / publishable</b> لإدارة حسابات العملاء عن بُعد عبر جميع الأجهزة.</p>
+        <label style="display:block;margin:6px 0 3px">Project URL</label>
+        <input id="gateCloudUrl" value="${esc(cfg.url)}" placeholder="https://xxxx.supabase.co" style="box-sizing:border-box;width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;direction:ltr;text-align:left">
+        <label style="display:block;margin:8px 0 3px">Anon / Publishable Key</label>
+        <input id="gateCloudKey" value="${esc(cfg.anonKey)}" placeholder="eyJ... أو sb_publishable_..." style="box-sizing:border-box;width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;direction:ltr;text-align:left">
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button id="gateCloudSaveBtn" type="button" style="flex:1;padding:10px;border:0;border-radius:8px;background:#0284c7;color:#fff;font-weight:700;cursor:pointer">حفظ واختبار الاتصال</button>
+          ${cfg.source === 'saved' ? '<button id="gateCloudClearBtn" type="button" style="padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#b91c1c;font-weight:700;cursor:pointer">فصل</button>' : ''}
+        </div>
+      </details>
+    `;
+  }
+
+  function renderSubscriptionGateUI(wrap, opts){
+    const cloud = isCloudEnabled();
+    const isSetup = !!opts.firstSetup;
+    const statusLine = cloud
+      ? '<span style="display:inline-block;background:#dcfce7;color:#166534;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-bottom:8px">☁️ مربوط بالسحابة (Supabase)</span>'
+      : '<span style="display:inline-block;background:#f1f5f9;color:#475569;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-bottom:8px">📴 وضع محلي (هذا الجهاز فقط)</span>';
+    const noteHtml = opts.warning
+      ? `<p style="font-size:12px;color:#b45309;background:#fef3c7;border-radius:8px;padding:8px;margin:8px 0 0;text-align:center">${esc(opts.warning)}</p>`
+      : '';
+    const subFooter = cloud
+      ? 'تحقق سحابي من الاشتراك • يعمل أوفلاين مؤقتاً للحسابات المسجلة'
+      : 'نظام محلي يعمل دون إنترنت • بيانات الحسابات محفوظة على هذا الجهاز';
     wrap.innerHTML = `<div style="width:min(100%,430px);background:#fff;border-radius:18px;padding:22px;box-shadow:0 20px 60px #0008">
       <div style="text-align:center;font-size:32px">🔐</div>
       <h2 style="text-align:center;margin:6px 0 4px;color:#991b1b">قبعة القش POS</h2>
-      <p style="text-align:center;color:#64748b;margin:0 0 16px">${first ? 'إنشاء الحساب الرئيسي (المدير) لأول مرة' : 'تسجيل الدخول (الحساب الرئيسي أو حساب عميل)'}</p>
-      ${first ? `<form id="subscriptionSetupForm">
+      <div style="text-align:center">${statusLine}</div>
+      <p style="text-align:center;color:#64748b;margin:0 0 12px">${isSetup ? 'إنشاء الحساب الرئيسي (المدير) لأول مرة' : 'تسجيل الدخول (الحساب الرئيسي أو حساب عميل)'}</p>
+      ${noteHtml}
+      ${isSetup ? `<form id="subscriptionSetupForm">
         <label style="display:block;margin:10px 0 5px">اسم المستخدم الرئيسي</label><input id="subNewUser" required autocomplete="username" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
         <label style="display:block;margin:10px 0 5px">كلمة المرور</label><input id="subNewPass" type="password" required minlength="4" autocomplete="new-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
         <label style="display:block;margin:10px 0 5px">تأكيد كلمة المرور</label><input id="subConfirmPass" type="password" required minlength="4" autocomplete="new-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
-        <p style="font-size:13px;color:#64748b">بعد إنشاء الحساب الرئيسي يمكنك الدخول وإنشاء وتجديد مئات حسابات العملاء بحرية.</p>
-        <button style="width:100%;padding:13px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px">إنشاء الحساب الرئيسي والدخول</button>
+        <p style="font-size:13px;color:#64748b">${cloud ? 'سيتم حفظ الحساب الرئيسي مشفّراً على السحابة (حساب رئيسي واحد فقط).' : 'بعد إنشاء الحساب الرئيسي يمكنك الدخول وإنشاء وتجديد مئات حسابات العملاء بحرية.'}</p>
+        <button id="subSubmitBtn" style="width:100%;padding:13px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px;cursor:pointer">إنشاء الحساب الرئيسي والدخول</button>
       </form>` : `<form id="subscriptionLoginForm">
         <label style="display:block;margin:10px 0 5px">اسم المستخدم</label><input id="subLoginUser" required autocomplete="username" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
         <label style="display:block;margin:10px 0 5px">كلمة المرور</label><input id="subLoginPass" type="password" required autocomplete="current-password" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px">
-        <button style="width:100%;padding:13px;margin-top:12px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px">دخول البرنامج</button>
+        <button id="subSubmitBtn" style="width:100%;padding:13px;margin-top:12px;border:0;border-radius:9px;background:#b91c1c;color:white;font-weight:700;font-size:16px;cursor:pointer">دخول البرنامج</button>
       </form>
-      <p style="font-size:12px;color:#64748b;text-align:center;margin:12px 0 0">الحسابات المسجلة على هذا الجهاز: <b>${store.users.length}</b> عميل</p>`}
+      ${!cloud ? `<p style="font-size:12px;color:#64748b;text-align:center;margin:12px 0 0">الحسابات المسجلة على هذا الجهاز: <b>${opts.localCount || 0}</b> عميل</p>` : ''}`}
       <p id="subscriptionMessage" role="alert" style="color:#b91c1c;text-align:center;margin:12px 0 0;font-size:13px"></p>
-      <p style="color:#94a3b8;text-align:center;font-size:11px;margin:14px 0 0">نظام محلي يعمل دون إنترنت • بيانات الحسابات محفوظة على هذا الجهاز</p>
+      ${renderCloudSetupDetailsHtml()}
+      <p style="color:#94a3b8;text-align:center;font-size:11px;margin:14px 0 0">${subFooter}</p>
     </div>`;
-    const msg = t => { const el=document.getElementById('subscriptionMessage'); if(el) el.textContent=t; };
+
+    const msg = (t, isOk) => {
+      const el = document.getElementById('subscriptionMessage');
+      if (el) { el.textContent = t; el.style.color = isOk ? '#15803d' : '#b91c1c'; }
+    };
+
+    const saveCloudBtn = document.getElementById('gateCloudSaveBtn');
+    if (saveCloudBtn) saveCloudBtn.onclick = async () => {
+      const url = normalizeCloudUrl(document.getElementById('gateCloudUrl')?.value || '');
+      const key = (document.getElementById('gateCloudKey')?.value || '').trim();
+      if (!url.startsWith('https://') || key.length < 15) {
+        msg('أدخل رابط https:// ومفتاح anon/publishable صحيح.');
+        return;
+      }
+      saveCloudBtn.disabled = true;
+      saveCloudBtn.textContent = 'جارٍ الاختبار...';
+      try {
+        await cloudRpc('pos_has_owner', {}, { url, anonKey: key });
+        cloudSaveConfig(url, key);
+        msg('تم الاتصال بالسحابة بنجاح ✓', true);
+        setTimeout(() => subscriptionScreen(), 500);
+      } catch (e) {
+        msg('فشل الاتصال: ' + (e.message || 'تأكد من الرابط والمفتاح وتشغيل schema.sql'));
+        saveCloudBtn.disabled = false;
+        saveCloudBtn.textContent = 'حفظ واختبار الاتصال';
+      }
+    };
+
+    const clearCloudBtn = document.getElementById('gateCloudClearBtn');
+    if (clearCloudBtn) clearCloudBtn.onclick = () => {
+      cloudSaveConfig('', '');
+      cloudOwnerAuth = null;
+      cloudUsersCache = [];
+      subscriptionScreen();
+    };
+
     const setup = document.getElementById('subscriptionSetupForm');
-    if (setup) setup.onsubmit = e => {
+    if (setup) setup.onsubmit = async e => {
       e.preventDefault();
       const username = document.getElementById('subNewUser').value.trim();
       const password = document.getElementById('subNewPass').value;
       if (password !== document.getElementById('subConfirmPass').value) { msg('كلمتا المرور غير متطابقتين.'); return; }
       if (username.length < 3 || password.length < 4) { msg('اسم المستخدم 3 أحرف على الأقل وكلمة المرور 4 أحرف على الأقل.'); return; }
+      const btn = document.getElementById('subSubmitBtn');
+      if (cloud) {
+        if (btn) { btn.disabled = true; btn.textContent = 'جارٍ الإنشاء على السحابة...'; }
+        try {
+          const r = await cloudRpc('pos_setup_owner', { p_username: username, p_password: password });
+          if (!r || !r.ok) {
+            msg((r && r.error) || 'تعذر إنشاء الحساب الرئيسي.');
+            if (btn) { btn.disabled = false; btn.textContent = 'إنشاء الحساب الرئيسي والدخول'; }
+            return;
+          }
+          cloudOwnerAuth = { username, password };
+          cloudCacheSave(r.account, password);
+          currentAccount = { username: r.account.username, role: 'owner', displayName: 'الحساب الرئيسي' };
+          subscriptionUnlocked = true;
+          updateOwnerHeaderBtn();
+          wrap.remove();
+          toast('تم إنشاء الحساب الرئيسي على السحابة ✓ اضغط «👥 الحسابات» لإضافة العملاء.', 'ok');
+        } catch (err) {
+          msg(err.message || 'تعذر الاتصال بالسيرفر.');
+          if (btn) { btn.disabled = false; btn.textContent = 'إنشاء الحساب الرئيسي والدخول'; }
+        }
+        return;
+      }
       const next = { owner: { username, password, createdAt: todayISO() }, users: [] };
       if (!accountsSave(next)) return;
       currentAccount = { username, role: 'owner', displayName: 'الحساب الرئيسي' };
@@ -3658,11 +3863,61 @@ input, select, textarea{
       wrap.remove();
       toast('تم إنشاء الحساب الرئيسي. اضغط «👥 الحسابات» لإضافة حسابات العملاء.', 'ok');
     };
+
     const login = document.getElementById('subscriptionLoginForm');
-    if (login) login.onsubmit = e => {
+    if (login) login.onsubmit = async e => {
       e.preventDefault();
       const u = document.getElementById('subLoginUser').value.trim();
       const pw = document.getElementById('subLoginPass').value;
+      const btn = document.getElementById('subSubmitBtn');
+      if (cloud) {
+        if (btn) { btn.disabled = true; btn.textContent = 'جارٍ التحقق...'; }
+        try {
+          const r = await cloudRpc('pos_login', { p_username: u, p_password: pw });
+          if (!r || !r.ok) {
+            msg((r && r.error) || 'اسم المستخدم أو كلمة المرور غير صحيحة.');
+            if (btn) { btn.disabled = false; btn.textContent = 'دخول البرنامج'; }
+            return;
+          }
+          if (r.serverDate) cloudServerDate = r.serverDate;
+          cloudCacheSave(r.account, pw);
+          if (r.account.role === 'owner') {
+            cloudOwnerAuth = { username: r.account.username, password: pw };
+          } else {
+            cloudOwnerAuth = null;
+          }
+          currentAccount = {
+            username: r.account.username,
+            role: r.account.role,
+            displayName: r.account.displayName || r.account.username
+          };
+          subscriptionUnlocked = true;
+          updateOwnerHeaderBtn();
+          wrap.remove();
+          toast(currentAccount.role === 'owner'
+            ? 'مرحباً بك في الحساب الرئيسي (سحابي) ☁️ اضغط «👥 الحسابات» لإدارة العملاء.'
+            : 'تم تسجيل الدخول بنجاح (' + currentAccount.displayName + ').', 'ok');
+        } catch (err) {
+          if (err && err.network) {
+            const cached = cloudCacheRead();
+            const digest = offlinePassDigest(u + ':' + pw);
+            if (cached && cached.username === u && cached.passHash === digest && cached.active !== false && (cached.role === 'owner' || todayISO() <= cached.endDate)) {
+              if (cached.role === 'owner') cloudOwnerAuth = { username: cached.username, password: pw };
+              currentAccount = { username: cached.username, role: cached.role, displayName: cached.displayName || cached.username };
+              subscriptionUnlocked = true;
+              updateOwnerHeaderBtn();
+              wrap.remove();
+              toast('تم الدخول بالوضع المؤقت بدون إنترنت (أوفلاين) 📴', 'warn');
+              return;
+            }
+            msg('لا يوجد اتصال بالإنترنت للتحقق من الاشتراك. اتصل بالإنترنت وحاول مجدداً.');
+          } else {
+            msg(err.message || 'تعذر التحقق من البيانات.');
+          }
+          if (btn) { btn.disabled = false; btn.textContent = 'دخول البرنامج'; }
+        }
+        return;
+      }
       const cur = accountsRead();
       if (cur.owner && u === cur.owner.username && pw === cur.owner.password) {
         currentAccount = { username: cur.owner.username, role: 'owner', displayName: 'الحساب الرئيسي' };
@@ -3684,27 +3939,82 @@ input, select, textarea{
     };
   }
 
+  function subscriptionScreen(){
+    let wrap = document.getElementById('subscriptionGate');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'subscriptionGate';
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,.97);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto;font-family:inherit;direction:rtl;color:#111827';
+      document.body.appendChild(wrap);
+    }
+    if (isCloudEnabled()) {
+      wrap.innerHTML = `<div style="width:min(100%,400px);background:#fff;border-radius:18px;padding:26px;text-align:center;box-shadow:0 20px 60px #0008">
+        <div style="font-size:32px">☁️</div>
+        <h2 style="margin:6px 0 4px;color:#991b1b">قبعة القش POS</h2>
+        <p style="color:#64748b;margin:8px 0 0">جارٍ الاتصال بالسحابة...</p>
+      </div>`;
+      cloudRpc('pos_has_owner', {}).then(hasOwner => {
+        renderSubscriptionGateUI(wrap, { firstSetup: hasOwner === false });
+      }).catch(() => {
+        renderSubscriptionGateUI(wrap, {
+          firstSetup: false,
+          warning: 'تعذر الوصول للسيرفر حالياً — يمكنك الدخول أوفلاين إذا سبق دخولك على هذا الجهاز.'
+        });
+      });
+      return;
+    }
+    const store = accountsRead();
+    const first = !store.owner || !store.owner.username || !store.owner.password;
+    renderSubscriptionGateUI(wrap, { firstSetup: first, localCount: store.users.length });
+  }
+
   function renderAccountsManagerList(){
     const box = document.getElementById('accountsListWrap');
     if (!box) return;
-    const store = accountsRead();
+    const cloud = isCloudEnabled();
+    const users = cloud ? cloudUsersCache : accountsRead().users;
+    const today = (cloud && cloudServerDate) ? cloudServerDate : todayISO();
     const q = (document.getElementById('accountsSearch')?.value || '').trim().toLowerCase();
-    const today = todayISO();
-    const activeCount = store.users.filter(u => u.active !== false && u.endDate >= today).length;
-    const expiredCount = store.users.filter(u => u.endDate < today).length;
+    const activeCount = users.filter(u => u.active !== false && u.endDate >= today).length;
+    const expiredCount = users.filter(u => u.endDate < today).length;
     const statEl = document.getElementById('accountsStatsText');
-    if (statEl) statEl.innerHTML = `الإجمالي: <b>${store.users.length}</b> • نشط: <b class="green">${activeCount}</b> • منتهي: <b class="red">${expiredCount}</b>`;
+    if (statEl) statEl.innerHTML = `الإجمالي: <b>${users.length}</b> • نشط: <b class="green">${activeCount}</b> • منتهي: <b class="red">${expiredCount}</b>${cloud ? ' • <span class="muted">تاريخ السيرفر: ' + esc(today) + '</span>' : ''}`;
 
-    const filtered = store.users.filter(u => {
+    const resetBox = document.getElementById('cloudResetPassBox');
+    if (resetBox) {
+      if (pendingResetUser) {
+        resetBox.classList.remove('hidden');
+        resetBox.innerHTML = `
+          <div class="row between" style="gap:6px">
+            <span style="font-size:.82rem;font-weight:700">🔑 كلمة مرور جديدة لـ «${esc(pendingResetUser)}»</span>
+            <button type="button" class="btn btn-sm btn-secondary" data-action="cancelResetClientPass">إلغاء</button>
+          </div>
+          <div class="row" style="gap:6px;margin-top:6px">
+            <input id="resetClientPassInput" placeholder="4 أحرف على الأقل" style="flex:1">
+            <button type="button" class="btn btn-sm btn-success" data-action="confirmResetClientPass">حفظ</button>
+          </div>
+        `;
+      } else {
+        resetBox.classList.add('hidden');
+        resetBox.innerHTML = '';
+      }
+    }
+
+    if (cloud && cloudLoading) {
+      box.innerHTML = '<div class="muted" style="text-align:center;padding:18px">جارٍ تحميل الحسابات من السحابة... ☁️</div>';
+      return;
+    }
+
+    const filtered = users.filter(u => {
       if (!q) return true;
       return (u.username || '').toLowerCase().includes(q) || (u.displayName || '').toLowerCase().includes(q);
     });
     if (!filtered.length) {
-      box.innerHTML = `<div class="muted" style="text-align:center;padding:16px">${store.users.length ? 'لا توجد حسابات مطابقة للبحث.' : 'لا توجد حسابات عملاء بعد — أضف أول عميل من الأعلى.'}</div>`;
+      box.innerHTML = `<div class="muted" style="text-align:center;padding:16px">${users.length ? 'لا توجد حسابات مطابقة للبحث.' : 'لا توجد حسابات عملاء بعد — أضف أول عميل من الأعلى.'}</div>`;
       return;
     }
     box.innerHTML = `
-      <div class="table-wrap" style="max-height:300px;overflow:auto">
+      <div class="table-wrap" style="max-height:280px;overflow:auto">
         <table>
           <thead><tr><th>المستخدم</th><th>الاسم</th><th>الانتهاء</th><th>الحالة</th><th>إجراءات</th></tr></thead>
           <tbody>
@@ -3722,6 +4032,7 @@ input, select, textarea{
                 <td style="white-space:nowrap">
                   <div class="row" style="gap:4px;flex-wrap:nowrap">
                     <button type="button" class="btn btn-sm btn-success" data-action="renewClientAccount" data-arg="${esc(u.username)}">+1 شهر</button>
+                    <button type="button" class="btn btn-sm btn-info" title="تغيير كلمة المرور" data-action="startResetClientPass" data-arg="${esc(u.username)}">🔑</button>
                     <button type="button" class="btn btn-sm btn-warning" data-action="toggleClientAccount" data-arg="${esc(u.username)}">${disabled ? 'تفعيل' : 'إيقاف'}</button>
                     <button type="button" class="btn btn-sm btn-danger" data-action="deleteClientAccount" data-arg="${esc(u.username)}">${pendingDeleteUser === u.username ? 'تأكيد؟' : 'حذف'}</button>
                   </div>
@@ -3734,16 +4045,93 @@ input, select, textarea{
     `;
   }
 
+  window.refreshCloudUsers = async function(){
+    if (!isCloudEnabled() || !cloudOwnerAuth) return;
+    cloudLoading = true;
+    renderAccountsManagerList();
+    try {
+      const r = await cloudRpc('pos_list_users', {
+        p_owner_user: cloudOwnerAuth.username,
+        p_owner_pass: cloudOwnerAuth.password
+      });
+      if (!r || !r.ok) {
+        toast((r && r.error) || 'تعذر تحميل حسابات السحابة.', 'err');
+      } else {
+        cloudUsersCache = Array.isArray(r.users) ? r.users : [];
+        if (r.serverDate) cloudServerDate = r.serverDate;
+      }
+    } catch (e) {
+      toast(e.message || 'تعذر الاتصال بالسيرفر.', 'err');
+    } finally {
+      cloudLoading = false;
+      renderAccountsManagerList();
+    }
+  };
+
+  window.openCloudSettingsModal = function(){
+    if (!currentAccount || currentAccount.role !== 'owner') return;
+    const cfg = cloudReadConfig();
+    openModal(`
+      <div class="row between" style="margin-bottom:8px">
+        <h3 style="margin:0">☁️ إعدادات الربط السحابي (Supabase)</h3>
+        <button class="btn btn-sm btn-secondary" type="button" data-action="openAccountsManager">رجوع</button>
+      </div>
+      <p class="muted" style="font-size:.83rem;margin:0 0 10px">اربط التطبيق بمشروع Supabase لإدارة اشتراكات العملاء عبر جميع الهواتف عن بُعد. راجع ملف <code>CLOUD_SETUP_AR.md</code> للخطوات.</p>
+      <label class="fld">Project URL</label>
+      <input id="mgrCloudUrl" value="${esc(cfg.url)}" placeholder="https://xxxx.supabase.co" style="direction:ltr;text-align:left;margin-bottom:8px">
+      <label class="fld">Anon / Publishable Key (لا تضع service_role أبداً)</label>
+      <input id="mgrCloudKey" value="${esc(cfg.anonKey)}" placeholder="eyJ... أو sb_publishable_..." style="direction:ltr;text-align:left;margin-bottom:10px">
+      <div class="row between">
+        <button class="btn btn-sm btn-primary" type="button" data-action="saveCloudSettingsFromMgr">حفظ واختبار الاتصال</button>
+        ${cfg.source === 'saved' ? '<button class="btn btn-sm btn-danger" type="button" data-action="disconnectCloudFromMgr">فصل السحابة</button>' : ''}
+      </div>
+    `);
+  };
+
+  window.saveCloudSettingsFromMgr = async function(){
+    const url = normalizeCloudUrl(document.getElementById('mgrCloudUrl')?.value || '');
+    const key = (document.getElementById('mgrCloudKey')?.value || '').trim();
+    if (!url.startsWith('https://') || key.length < 15) {
+      toast('أدخل رابط https:// ومفتاح anon/publishable صحيح.', 'warn');
+      return;
+    }
+    try {
+      await cloudRpc('pos_has_owner', {}, { url, anonKey: key });
+      cloudSaveConfig(url, key);
+      toast('تم ربط السحابة بنجاح ✓ سيتم تسجيل الخروج للدخول عبر السحابة.', 'ok');
+      setTimeout(() => window.logoutSubscription(), 700);
+    } catch (e) {
+      toast('فشل الاتصال: ' + (e.message || 'تأكد من البيانات وتشغيل schema.sql'), 'err');
+    }
+  };
+
+  window.disconnectCloudFromMgr = function(){
+    cloudSaveConfig('', '');
+    cloudOwnerAuth = null;
+    cloudUsersCache = [];
+    toast('تم فصل الربط السحابي والعودة للوضع المحلي.', 'info');
+    window.logoutSubscription();
+  };
+
   window.openAccountsManager = function(){
     if (!currentAccount || currentAccount.role !== 'owner') {
       toast('إدارة الحسابات متاحة للحساب الرئيسي فقط.', 'warn');
       return;
     }
+    const cloud = isCloudEnabled();
     pendingDeleteUser = null;
+    pendingResetUser = null;
     openModal(`
       <div class="row between" style="margin-bottom:8px">
         <h3 style="margin:0">👥 إدارة حسابات العملاء</h3>
         <button class="btn btn-sm btn-secondary" type="button" data-action="closeModal">✕</button>
+      </div>
+      <div class="alert-banner ${cloud ? 'ok' : 'info'}" style="margin:0 0 8px;padding:8px 10px;font-size:.82rem;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span>${cloud ? '☁️ وضع سحابي — يتطبق فوراً على جميع أجهزة العملاء' : '💾 وضع محلي — الحسابات محفوظة على هذا الجهاز فقط'}</span>
+        <div class="row" style="gap:4px">
+          ${cloud ? '<button type="button" class="btn btn-sm btn-secondary" data-action="refreshCloudUsers">🔄 تحديث</button>' : ''}
+          <button type="button" class="btn btn-sm btn-secondary" data-action="openCloudSettingsModal">☁️ السحابة</button>
+        </div>
       </div>
       <div id="accountsStatsText" class="muted" style="font-size:.84rem;margin-bottom:8px"></div>
       <div class="panel" style="padding:10px;margin-bottom:10px;background:var(--surface-2)">
@@ -3758,9 +4146,9 @@ input, select, textarea{
           <button class="btn btn-sm btn-secondary" type="button" data-action="exportAccountsBackup">💾 نسخ الحسابات</button>
         </div>
       </div>
+      <div id="cloudResetPassBox" class="panel hidden" style="padding:9px;margin-bottom:8px;border-color:var(--info)"></div>
       <input id="accountsSearch" placeholder="بحث باسم المستخدم أو اسم العميل..." oninput="window.renderAccountsManagerList()" style="margin-bottom:8px">
       <div id="accountsListWrap"></div>
-      <p class="muted" style="font-size:.78rem;margin:8px 0 0">الحسابات محفوظة محلياً على هذا الجهاز؛ لنقلها لجهاز آخر استخدم «نسخ الحسابات» ثم «استيراد حسابات JSON».</p>
       <div class="row between" style="margin-top:10px">
         <label class="btn btn-sm btn-info" style="cursor:pointer;margin:0">
           📂 استيراد حسابات JSON
@@ -3769,12 +4157,13 @@ input, select, textarea{
         <button class="btn btn-sm btn-danger" type="button" data-action="logoutSubscription">🚪 تسجيل الخروج</button>
       </div>
     `);
-    renderAccountsManagerList();
+    if (cloud) window.refreshCloudUsers();
+    else renderAccountsManagerList();
   };
 
   window.renderAccountsManagerList = renderAccountsManagerList;
 
-  window.addClientAccount = function(){
+  window.addClientAccount = async function(){
     if (!currentAccount || currentAccount.role !== 'owner') return;
     const username = (document.getElementById('newClientUser')?.value || '').trim();
     const password = document.getElementById('newClientPass')?.value || '';
@@ -3782,6 +4171,31 @@ input, select, textarea{
     const months = Math.max(1, Math.floor(Number(document.getElementById('newClientMonths')?.value || 1)));
     if (username.length < 3 || password.length < 4) {
       toast('اسم المستخدم 3 أحرف على الأقل وكلمة المرور 4 أحرف على الأقل.', 'warn');
+      return;
+    }
+    if (isCloudEnabled()) {
+      try {
+        const r = await cloudRpc('pos_create_user', {
+          p_owner_user: cloudOwnerAuth.username,
+          p_owner_pass: cloudOwnerAuth.password,
+          p_username: username,
+          p_password: password,
+          p_display_name: displayName || username,
+          p_months: months
+        });
+        if (!r || !r.ok) {
+          toast((r && r.error) || 'تعذر إنشاء الحساب على السحابة.', 'warn');
+          return;
+        }
+        document.getElementById('newClientUser').value = '';
+        document.getElementById('newClientPass').value = '';
+        document.getElementById('newClientName').value = '';
+        document.getElementById('newClientMonths').value = '1';
+        toast(`تم إنشاء الحساب «${username}» على السحابة حتى ${r.endDate} ✓`, 'ok');
+        await window.refreshCloudUsers();
+      } catch (e) {
+        toast(e.message || 'تعذر الاتصال بالسيرفر.', 'err');
+      }
       return;
     }
     const store = accountsRead();
@@ -3807,8 +4221,27 @@ input, select, textarea{
     }
   };
 
-  window.renewClientAccount = function(username){
+  window.renewClientAccount = async function(username){
     if (!currentAccount || currentAccount.role !== 'owner') return;
+    if (isCloudEnabled()) {
+      try {
+        const r = await cloudRpc('pos_renew_user', {
+          p_owner_user: cloudOwnerAuth.username,
+          p_owner_pass: cloudOwnerAuth.password,
+          p_username: username,
+          p_months: 1
+        });
+        if (!r || !r.ok) {
+          toast((r && r.error) || 'تعذر تجديد الحساب.', 'err');
+          return;
+        }
+        toast(`تم تجديد «${username}» سحابياً حتى ${r.endDate} ✓`, 'ok');
+        await window.refreshCloudUsers();
+      } catch (e) {
+        toast(e.message || 'تعذر الاتصال بالسيرفر.', 'err');
+      }
+      return;
+    }
     const store = accountsRead();
     const user = store.users.find(u => u.username === username);
     if (!user) return;
@@ -3821,8 +4254,26 @@ input, select, textarea{
     }
   };
 
-  window.toggleClientAccount = function(username){
+  window.toggleClientAccount = async function(username){
     if (!currentAccount || currentAccount.role !== 'owner') return;
+    if (isCloudEnabled()) {
+      try {
+        const r = await cloudRpc('pos_toggle_user', {
+          p_owner_user: cloudOwnerAuth.username,
+          p_owner_pass: cloudOwnerAuth.password,
+          p_username: username
+        });
+        if (!r || !r.ok) {
+          toast((r && r.error) || 'تعذر تغيير حالة الحساب.', 'err');
+          return;
+        }
+        toast(r.active ? `تم تفعيل «${username}» سحابياً` : `تم إيقاف «${username}» سحابياً`, 'ok');
+        await window.refreshCloudUsers();
+      } catch (e) {
+        toast(e.message || 'تعذر الاتصال بالسيرفر.', 'err');
+      }
+      return;
+    }
     const store = accountsRead();
     const user = store.users.find(u => u.username === username);
     if (!user) return;
@@ -3833,7 +4284,56 @@ input, select, textarea{
     }
   };
 
-  window.deleteClientAccount = function(username){
+  window.startResetClientPass = function(username){
+    if (!currentAccount || currentAccount.role !== 'owner') return;
+    pendingResetUser = username;
+    renderAccountsManagerList();
+    document.getElementById('resetClientPassInput')?.focus();
+  };
+  window.cancelResetClientPass = function(){
+    pendingResetUser = null;
+    renderAccountsManagerList();
+  };
+  window.confirmResetClientPass = async function(){
+    if (!currentAccount || currentAccount.role !== 'owner' || !pendingResetUser) return;
+    const newPass = document.getElementById('resetClientPassInput')?.value || '';
+    if (newPass.length < 4) {
+      toast('كلمة المرور الجديدة 4 أحرف على الأقل.', 'warn');
+      return;
+    }
+    const target = pendingResetUser;
+    if (isCloudEnabled()) {
+      try {
+        const r = await cloudRpc('pos_reset_user_password', {
+          p_owner_user: cloudOwnerAuth.username,
+          p_owner_pass: cloudOwnerAuth.password,
+          p_username: target,
+          p_new_password: newPass
+        });
+        if (!r || !r.ok) {
+          toast((r && r.error) || 'تعذر تحديث كلمة المرور.', 'err');
+          return;
+        }
+        pendingResetUser = null;
+        renderAccountsManagerList();
+        toast(`تم تحديث كلمة مرور «${target}» سحابياً ✓`, 'ok');
+      } catch (e) {
+        toast(e.message || 'تعذر الاتصال بالسيرفر.', 'err');
+      }
+      return;
+    }
+    const store = accountsRead();
+    const user = store.users.find(u => u.username === target);
+    if (!user) return;
+    user.password = newPass;
+    if (accountsSave(store)) {
+      pendingResetUser = null;
+      renderAccountsManagerList();
+      toast(`تم تحديث كلمة مرور «${target}» ✓`, 'ok');
+    }
+  };
+
+  window.deleteClientAccount = async function(username){
     if (!currentAccount || currentAccount.role !== 'owner') return;
     if (pendingDeleteUser !== username) {
       pendingDeleteUser = username;
@@ -3848,6 +4348,24 @@ input, select, textarea{
     }
     if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
     pendingDeleteUser = null;
+    if (isCloudEnabled()) {
+      try {
+        const r = await cloudRpc('pos_delete_user', {
+          p_owner_user: cloudOwnerAuth.username,
+          p_owner_pass: cloudOwnerAuth.password,
+          p_username: username
+        });
+        if (!r || !r.ok) {
+          toast((r && r.error) || 'تعذر حذف الحساب.', 'err');
+          return;
+        }
+        toast(`تم حذف الحساب «${username}» من السحابة`, 'ok');
+        await window.refreshCloudUsers();
+      } catch (e) {
+        toast(e.message || 'تعذر الاتصال بالسيرفر.', 'err');
+      }
+      return;
+    }
     const store = accountsRead();
     store.users = store.users.filter(u => u.username !== username);
     if (accountsSave(store)) {
@@ -3858,8 +4376,12 @@ input, select, textarea{
 
   window.exportAccountsBackup = function(){
     if (!currentAccount || currentAccount.role !== 'owner') return;
-    const text = JSON.stringify(accountsRead(), null, 2);
-    const fileName = `qob3et-qash-accounts-${todayISO()}.json`;
+    const cloud = isCloudEnabled();
+    const payload = cloud
+      ? { mode: 'cloud', exportedAt: todayISO(), users: cloudUsersCache }
+      : accountsRead();
+    const text = JSON.stringify(payload, null, 2);
+    const fileName = `qob3et-qash-accounts-${cloud ? 'cloud-' : ''}${todayISO()}.json`;
     if (window.Android && Android.saveTextFile) {
       Android.saveTextFile(fileName, text, 'application/json');
       toast('اختر مكان حفظ ملف الحسابات 💾', 'info');
@@ -3868,7 +4390,7 @@ input, select, textarea{
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = fileName; a.click();
       URL.revokeObjectURL(url);
-      toast('تم تصدير الحسابات بنجاح 💾', 'ok');
+      toast(cloud ? 'تم تصدير قائمة الحسابات (بدون كلمات مرور مشفرة) 💾' : 'تم تصدير الحسابات بنجاح 💾', 'ok');
     }
   };
 
@@ -3876,10 +4398,34 @@ input, select, textarea{
     const file = event.target.files?.[0];
     if (!file || !currentAccount || currentAccount.role !== 'owner') return;
     const reader = new FileReader();
-    reader.onload = function(){
+    reader.onload = async function(){
       try {
         const parsed = JSON.parse(reader.result);
         if (!parsed || !Array.isArray(parsed.users)) throw new Error('Invalid accounts');
+        if (isCloudEnabled()) {
+          let added = 0;
+          let skipped = 0;
+          for (const u of parsed.users) {
+            if (!u || typeof u.username !== 'string' || u.username.trim().length < 3 || !u.password || String(u.password).length < 4) {
+              skipped++;
+              continue;
+            }
+            const r = await cloudRpc('pos_create_user', {
+              p_owner_user: cloudOwnerAuth.username,
+              p_owner_pass: cloudOwnerAuth.password,
+              p_username: u.username.trim(),
+              p_password: String(u.password),
+              p_display_name: (u.displayName || u.username).toString().trim(),
+              p_months: 1
+            });
+            if (r && r.ok) added++;
+            else skipped++;
+          }
+          toast(`تم رفع ${added} حساب للسحابة (تم تخطي ${skipped}) ✓`, 'ok');
+          await window.refreshCloudUsers();
+          event.target.value = '';
+          return;
+        }
         const store = accountsRead();
         if (parsed.owner && typeof parsed.owner.username === 'string' && parsed.owner.username.trim() && parsed.owner.password) {
           store.owner = {
@@ -3908,7 +4454,7 @@ input, select, textarea{
           toast(`تم استيراد الحسابات بنجاح (الإجمالي: ${store.users.length}) ✓`, 'ok');
         }
       } catch (e) {
-        toast('ملف الحسابات غير صالح', 'err');
+        toast('ملف الحسابات غير صالح أو تعذر الاتصال بالسيرفر', 'err');
       }
       event.target.value = '';
     };
@@ -3918,6 +4464,9 @@ input, select, textarea{
   window.logoutSubscription = function(){
     if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
     pendingDeleteUser = null;
+    pendingResetUser = null;
+    cloudOwnerAuth = null;
+    cloudUsersCache = [];
     closeModal();
     subscriptionUnlocked = false;
     currentAccount = null;
