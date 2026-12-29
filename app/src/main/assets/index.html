@@ -441,6 +441,7 @@ th{
   flex-direction:column;
   gap:8px;
   max-width:340px;
+  pointer-events:none;
 }
 .toast{
   background:#111827;
@@ -472,7 +473,10 @@ th{
   border-radius:14px;
   padding:16px;
   width:100%;
-  max-width:460px;
+  max-width:540px;
+  max-height:90vh;
+  overflow-y:auto;
+  -webkit-overflow-scrolling:touch;
   box-shadow:0 12px 32px rgba(0,0,0,.35);
 }
 .pin-grid{
@@ -1362,9 +1366,11 @@ input, select, textarea{
 
   function openModal(html){
     const m = document.getElementById('modalContainer');
-    m.innerHTML = '<div class="modal-card" onclick="event.stopPropagation()">' + html + '</div>';
+    m.innerHTML = '<div class="modal-card">' + html + '</div>';
     m.classList.remove('hidden');
-    m.onclick = closeModal;
+    m.onclick = function(e){
+      if (e.target === m) closeModal();
+    };
   }
 
   function requireAdmin(actionCallback, reasonMsg = 'هذا الإجراء يتطلب رمز PIN للمدير'){
@@ -4045,8 +4051,17 @@ input, select, textarea{
     `;
   }
 
+  function ensureCloudOwnerAuth(){
+    if (!cloudOwnerAuth || !cloudOwnerAuth.username || !cloudOwnerAuth.password) {
+      toast('انتهت جلسة الحساب الرئيسي — سجّل الخروج ثم ادخل مجدداً مع توفر الإنترنت.', 'warn');
+      return false;
+    }
+    return true;
+  }
+
   window.refreshCloudUsers = async function(){
-    if (!isCloudEnabled() || !cloudOwnerAuth) return;
+    if (!isCloudEnabled()) return;
+    if (!ensureCloudOwnerAuth()) return;
     cloudLoading = true;
     renderAccountsManagerList();
     try {
@@ -4174,6 +4189,7 @@ input, select, textarea{
       return;
     }
     if (isCloudEnabled()) {
+      if (!ensureCloudOwnerAuth()) return;
       try {
         const r = await cloudRpc('pos_create_user', {
           p_owner_user: cloudOwnerAuth.username,
@@ -4224,6 +4240,7 @@ input, select, textarea{
   window.renewClientAccount = async function(username){
     if (!currentAccount || currentAccount.role !== 'owner') return;
     if (isCloudEnabled()) {
+      if (!ensureCloudOwnerAuth()) return;
       try {
         const r = await cloudRpc('pos_renew_user', {
           p_owner_user: cloudOwnerAuth.username,
@@ -4257,6 +4274,7 @@ input, select, textarea{
   window.toggleClientAccount = async function(username){
     if (!currentAccount || currentAccount.role !== 'owner') return;
     if (isCloudEnabled()) {
+      if (!ensureCloudOwnerAuth()) return;
       try {
         const r = await cloudRpc('pos_toggle_user', {
           p_owner_user: cloudOwnerAuth.username,
@@ -4303,6 +4321,7 @@ input, select, textarea{
     }
     const target = pendingResetUser;
     if (isCloudEnabled()) {
+      if (!ensureCloudOwnerAuth()) return;
       try {
         const r = await cloudRpc('pos_reset_user_password', {
           p_owner_user: cloudOwnerAuth.username,
@@ -4349,6 +4368,7 @@ input, select, textarea{
     if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
     pendingDeleteUser = null;
     if (isCloudEnabled()) {
+      if (!ensureCloudOwnerAuth()) return;
       try {
         const r = await cloudRpc('pos_delete_user', {
           p_owner_user: cloudOwnerAuth.username,
@@ -4403,6 +4423,7 @@ input, select, textarea{
         const parsed = JSON.parse(reader.result);
         if (!parsed || !Array.isArray(parsed.users)) throw new Error('Invalid accounts');
         if (isCloudEnabled()) {
+          if (!ensureCloudOwnerAuth()) { event.target.value = ''; return; }
           let added = 0;
           let skipped = 0;
           for (const u of parsed.users) {
