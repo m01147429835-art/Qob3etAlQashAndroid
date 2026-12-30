@@ -179,14 +179,26 @@ body{
   margin-top:4px;
   word-break:break-word;
 }
+#tab-cashier{
+  display:flex;
+  flex-direction:column;
+}
+.cashier-sub-card{ order:1; }
 .cashier-layout{
+  order:2;
   display:grid;
   grid-template-columns:1.35fr .95fr;
   gap:14px;
   align-items:start;
 }
 @media (max-width:920px){
-  .cashier-layout{grid-template-columns:1fr}
+  .cashier-layout{
+    grid-template-columns:1fr;
+    order:1;
+  }
+  .cashier-sub-card{ order:2; }
+  .cashier-cart-panel{ order:-1; }
+  .cashier-menu-panel{ order:1; }
 }
 .panel{
   background:var(--surface);
@@ -676,6 +688,7 @@ input, select, textarea{
   <nav class="nav-tabs">
     <button id="tabBtn-cashier" class="nav-tab active" type="button" data-action="openTab" data-arg="cashier">🧾 الكاشير والتموين</button>
     <button id="tabBtn-loyal" class="nav-tab" type="button" data-action="openTab" data-arg="loyal">⭐ العملاء الدائمون</button>
+    <button id="tabBtn-tuktuk" class="nav-tab" type="button" data-action="openTab" data-arg="tuktuk">🛺 التكتك والدليفري</button>
     <button id="tabBtn-workers" class="nav-tab" type="button" data-action="openTab" data-arg="workers">👷 مصاريف الصنايعية</button>
     <button id="tabBtn-menu" class="nav-tab" type="button" data-action="openTab" data-arg="menu">🍞 المنيو والمخزون</button>
     <button id="tabBtn-sales" class="nav-tab" type="button" data-action="openTab" data-arg="sales">📋 المبيعات والآجل</button>
@@ -705,7 +718,9 @@ input, select, textarea{
 
   <!-- تبويب الكاشير والفرن المدعم -->
   <section id="tab-cashier">
-    <div class="panel" style="border-color:var(--accent)">
+    <div id="breadShortageAlert" class="alert-banner danger hidden" style="order:-10;margin:0 0 10px"></div>
+
+    <div class="panel cashier-sub-card" style="border-color:var(--accent)">
       <div class="row between" style="margin-bottom:8px">
         <h3 style="margin:0">🥖 حصة الخبز المدعم اليومية (مرة واحدة للعميل)</h3>
         <span class="badge badge-amber">سعر الرغيف المدعم: <span id="subBreadPriceBadge">0.20</span> ج.م</span>
@@ -736,7 +751,7 @@ input, select, textarea{
     </div>
 
     <div class="cashier-layout">
-      <div class="panel">
+      <div class="panel cashier-menu-panel">
         <h3>
           <span>المنيو والمخبوزات</span>
           <button class="btn btn-sm btn-info" type="button" data-action="loadDemoMenu">✨ تحميل منيو فرن تجريبي</button>
@@ -746,19 +761,49 @@ input, select, textarea{
         <div id="menuGrid" class="menu-grid"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel cashier-cart-panel">
         <h3>
           <span>الطلب الحالي</span>
           <span id="cartCountBadge" class="badge badge-blue">0 أصناف</span>
         </h3>
 
-        <!-- دخول وصرف سريع للعميل بالكود -->
+        <!-- دخول وصرف سريع للعميل بالكود + عيش حر + جزئي + كاش/آجل -->
         <div class="panel" style="padding:10px;margin-bottom:10px;background:var(--surface-2);border:2px solid var(--success)">
-          <label class="fld" for="quickLoyalCode">⭐ امسح كود العميل أو اكتبه ثم اضغط Enter</label>
+          <label class="fld" for="quickLoyalCode">⭐ الصرف السريع (كود العميل + عيش حر + كاش/آجل)</label>
           <div class="row" style="gap:6px;align-items:stretch">
-            <input id="quickLoyalCode" inputmode="numeric" autocomplete="off" placeholder="كود العميل..." onkeydown="if(event.key==='Enter'){event.preventDefault();window.quickPickupLoyalByCode();}" style="flex:1;min-width:120px;font-size:1.15rem;font-weight:800;text-align:center">
+            <input id="quickLoyalCode" inputmode="numeric" autocomplete="off" placeholder="كود العميل..." oninput="window.onQuickLoyalCodeInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();window.quickPickupLoyalByCode();}" style="flex:1;min-width:120px;font-size:1.15rem;font-weight:800;text-align:center">
             <button class="btn btn-sm btn-success" type="button" data-action="quickPickupLoyalByCode" style="min-width:116px">🥖 صرف سريع</button>
           </div>
+          <div class="grid-2" style="gap:6px;margin-top:8px">
+            <div>
+              <label class="fld" for="quickSubQty">تموين يُصرف الآن (اختياري)</label>
+              <input id="quickSubQty" type="number" min="0" step="1" placeholder="تلقائي = كامل الحصة" oninput="window.previewQuickPickup()">
+            </div>
+            <div>
+              <label class="fld" for="quickFreeQty">عيش حر (<span id="quickFreePriceBadge">2.00</span> ج.م)</label>
+              <input id="quickFreeQty" type="number" min="0" step="1" value="0" oninput="window.previewQuickPickup()">
+            </div>
+            <div>
+              <label class="fld" for="quickPayMethod">الدفع</label>
+              <select id="quickPayMethod" onchange="window.previewQuickPickup()">
+                <option value="كاش">💵 كاش</option>
+                <option value="آجل">📒 آجل</option>
+              </select>
+            </div>
+            <div>
+              <label class="fld" for="quickPaidNow">المدفوع الآن (ج.م)</label>
+              <input id="quickPaidNow" type="number" min="0" step="any" placeholder="تلقائي" oninput="window.previewQuickPickup()">
+            </div>
+          </div>
+          <div class="row between" style="margin-top:6px;gap:6px">
+            <label class="row" style="gap:6px;cursor:pointer;font-size:.82rem;font-weight:700">
+              <input id="quickAddBag" type="checkbox" style="width:auto;min-height:auto" onchange="window.previewQuickPickup()">
+              <span>🛍️ كيس / شنطة (+<span id="quickBagPriceBadge">1.00</span> ج.م)</span>
+            </label>
+            <button class="btn btn-sm btn-primary" type="button" data-action="quickSellFreeBreadOnly">🥖 بيع عيش حر فقط</button>
+          </div>
+          <div id="quickPickupSummary" class="muted" style="font-size:.8rem;margin-top:6px"></div>
+          <div id="quickFreeWarnBanner" class="alert-banner warn hidden" style="margin-top:6px;padding:7px 9px;font-size:.8rem"></div>
           <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
             <button class="btn btn-sm btn-info" type="button" data-action="lookupLoyalByCode">عرض بيانات العميل</button>
             <button class="btn btn-sm btn-secondary" type="button" data-action="clearSelectedLoyal">إلغاء العميل</button>
@@ -891,6 +936,10 @@ input, select, textarea{
         <small>إجمالي رصيد الأيام المرحّلة</small>
         <b id="loyalStatCarryover" class="green">0 رغيف</b>
       </div>
+      <div class="stat-card">
+        <small>إجمالي الآجل على العملاء</small>
+        <b id="loyalStatDebt" class="red">0.00 ج.م</b>
+      </div>
     </div>
 
     <div class="panel">
@@ -909,18 +958,38 @@ input, select, textarea{
           <input id="loyalPhone" placeholder="01xxxxxxxxx">
         </div>
         <div>
-          <label class="fld">الحصة اليومية (أرغفة)</label>
-          <input id="loyalDailyQuota" type="number" min="0" step="1" value="5">
+          <label class="fld">الحصة اليومية (أرغفة تموين)</label>
+          <input id="loyalDailyQuota" type="number" min="0" step="1" value="5" oninput="window.autoCalcLoyalMonthlyQuota()">
         </div>
         <div>
-          <label class="fld">الحصة الشهرية المحددة (أرغفة)</label>
+          <label class="fld">الحصة الشهرية (تُحسب تلقائياً × 30)</label>
           <input id="loyalMonthlyQuota" type="number" min="0" step="1" value="150">
         </div>
+        <div>
+          <label class="fld">عيش حر يومي ثابت (أرغفة)</label>
+          <input id="loyalDailyFreeBread" type="number" min="0" step="1" value="0">
+        </div>
+        <div>
+          <label class="fld">نظام الدفع</label>
+          <select id="loyalBillingCycle">
+            <option value="شهري" selected>شهري</option>
+            <option value="أسبوعي">أسبوعي</option>
+            <option value="يومي">يومي</option>
+          </select>
+        </div>
       </div>
-      <div class="row" style="margin-bottom:10px">
+      <div class="row" style="margin-bottom:10px;gap:14px">
         <label class="row" style="gap:6px;cursor:pointer;font-size:.88rem;font-weight:700">
           <input id="loyalLeftCard" type="checkbox" style="width:auto;min-height:auto">
           <span>البطاقة متروكة بالفرن</span>
+        </label>
+        <label class="row" style="gap:6px;cursor:pointer;font-size:.88rem;font-weight:700">
+          <input id="loyalUsesBag" type="checkbox" style="width:auto;min-height:auto">
+          <span>🛍️ يأخذ في كيس / شنطة</span>
+        </label>
+        <label class="row" style="gap:6px;cursor:pointer;font-size:.88rem;font-weight:700">
+          <input id="loyalIsDelivery" type="checkbox" style="width:auto;min-height:auto">
+          <span>🛺 ضمن خط دليفري التكتك</span>
         </label>
       </div>
       <button class="btn btn-success" type="button" data-action="addLoyalCustomer">+ إضافة العميل الدائم</button>
@@ -928,13 +997,85 @@ input, select, textarea{
 
     <div class="panel">
       <div class="row between" style="margin-bottom:10px">
-        <h3 style="margin:0">سجل العملاء الدائمين (الرصيد، الحصة الشهرية، والأقفاص)</h3>
+        <h3 style="margin:0">سجل العملاء الدائمين (الرصيد، العيش الحر، الآجل، والشنط)</h3>
         <div class="row">
           <input id="loyalSearch" placeholder="بحث بالكود أو الاسم أو الهاتف..." oninput="window.renderLoyalCustomers()" style="max-width:220px">
           <button id="loyalOnlyCratesBtn" class="btn btn-sm btn-secondary" type="button" data-action="toggleOnlyCratesFilter">🧺 عليهم أقفاص فقط</button>
         </div>
       </div>
       <div id="loyalTableWrap" class="table-wrap"></div>
+    </div>
+  </section>
+
+  <!-- تبويب دليفري التكتك للعملاء الدائمين -->
+  <section id="tab-tuktuk" class="hidden">
+    <div class="stats-grid">
+      <div class="stat-card">
+        <small>عملاء التكتك (المنتظرين اليوم)</small>
+        <b id="tkStatCustomers">0</b>
+      </div>
+      <div class="stat-card">
+        <small>إجمالي التموين المطلوب اليوم</small>
+        <b id="tkStatSubLoaves" class="green">0 رغيف</b>
+      </div>
+      <div class="stat-card">
+        <small>إجمالي العيش الحر المطلوب اليوم</small>
+        <b id="tkStatFreeLoaves" class="amber">0 رغيف</b>
+      </div>
+      <div class="stat-card">
+        <small>إجمالي الشنط المطلوبة</small>
+        <b id="tkStatBags">0 شنطة</b>
+      </div>
+      <div class="stat-card">
+        <small>إجمالي الآجل على عملاء التكتك</small>
+        <b id="tkStatDebt" class="red">0.00 ج.م</b>
+      </div>
+    </div>
+
+    <div class="panel" style="border-color:var(--info)">
+      <div class="row between" style="margin-bottom:8px">
+        <h3 style="margin:0">🛺 تجهيز طلعة التكتك اليومية (مثال: 6000 رغيف لـ 500 عميل)</h3>
+        <span class="badge badge-blue">إجمالي المطلوب: <span id="tkNeededTotalBadge">0</span> رغيف</span>
+      </div>
+      <div class="grid-3" style="margin-bottom:10px">
+        <div>
+          <label class="fld">اسم السائق / رقم التكتك</label>
+          <input id="tkDriverName" placeholder="مثال: تكتك 1 — أحمد">
+        </div>
+        <div>
+          <label class="fld">عدد الأرغفة المحمّلة بالتكتك</label>
+          <input id="tkLoadedLoaves" type="number" min="0" step="1" value="6000" oninput="window.previewTuktukDispatch()">
+        </div>
+        <div>
+          <label class="fld">عدد الشنط / الأكياس المرفقة</label>
+          <input id="tkLoadedBags" type="number" min="0" step="1" value="0" oninput="window.previewTuktukDispatch()">
+        </div>
+      </div>
+      <div id="tkDispatchPreview" class="alert-banner info" style="margin-bottom:10px"></div>
+      <div class="row" style="gap:8px">
+        <button class="btn btn-success" type="button" data-action="dispatchTuktukRun">🚀 تسجيل طلعة التكتك وصرف للعملاء المعلقين</button>
+        <button class="btn btn-secondary" type="button" data-action="fillTuktukNeeded">⚡ ضبط الكمية على المطلوب بالضبط</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="row between" style="margin-bottom:10px">
+        <h3 style="margin:0">عملاء التكتك حسب نظام الدفع (شهري / أسبوعي / يومي)</h3>
+        <div class="row" style="gap:6px">
+          <select id="tkCycleFilter" style="max-width:140px" onchange="window.renderTuktukTab()">
+            <option value="الكل">الكل</option>
+            <option value="شهري">شهري</option>
+            <option value="أسبوعي">أسبوعي</option>
+            <option value="يومي">يومي</option>
+          </select>
+        </div>
+      </div>
+      <div id="tkCustomersTableWrap" class="table-wrap"></div>
+    </div>
+
+    <div class="panel">
+      <h3>سجل طلعات التكتك</h3>
+      <div id="tkRunsTableWrap" class="table-wrap"></div>
     </div>
   </section>
 
@@ -985,6 +1126,63 @@ input, select, textarea{
 
   <!-- تبويب المنيو والمخزون -->
   <section id="tab-menu" class="hidden">
+    <div class="panel" style="border-color:var(--accent)">
+      <div class="row between" style="margin-bottom:8px">
+        <h3 style="margin:0">🥣 حساب المعجن وحلل العجين (الشكاير والطاولات)</h3>
+        <span class="badge badge-amber">إنتاج اليوم: <span id="mxTodayLoavesBadge">0</span> رغيف</span>
+      </div>
+      <div class="stats-grid" style="margin-bottom:10px">
+        <div class="stat-card">
+          <small>حصة شكاير الدقيق اليوم</small>
+          <b id="mxStatQuota">5 شيكارة</b>
+        </div>
+        <div class="stat-card">
+          <small>المستخدم في الحلل اليوم</small>
+          <b id="mxStatUsedSacks" class="amber">0 شيكارة</b>
+        </div>
+        <div class="stat-card">
+          <small>المتبقي من الشكاير اليوم</small>
+          <b id="mxStatRemSacks" class="green">5 شيكارة</b>
+        </div>
+        <div class="stat-card">
+          <small>إجمالي الطاولات والأرغفة اليوم</small>
+          <b id="mxStatTotals">0 طاولة • 0 رغيف</b>
+        </div>
+      </div>
+      <div class="grid-3" style="margin-bottom:10px">
+        <div>
+          <label class="fld">حصة الفرن اليوم (عدد الشكاير، مثال: 5 أو 10)</label>
+          <input id="mxFlourQuota" type="number" min="0" step="0.5" value="5" oninput="window.previewDoughBatch()">
+        </div>
+        <div>
+          <label class="fld">الشكاير في الحلة (الافتراضي: 2.5 شيكارة)</label>
+          <input id="mxBatchSacks" type="number" min="0.5" step="0.5" value="2.5" oninput="window.previewDoughBatch()">
+        </div>
+        <div>
+          <label class="fld">عدد الطاولات الناتجة من الحلة (مثال: 90 / 100 / 120)</label>
+          <input id="mxBatchTrays" type="number" min="1" step="1" value="100" oninput="window.previewDoughBatch()">
+        </div>
+        <div>
+          <label class="fld">عدد الأرغفة في الطاولة (الافتراضي: 20)</label>
+          <input id="mxLoavesPerTray" type="number" min="1" step="1" value="20" oninput="window.previewDoughBatch()">
+        </div>
+        <div>
+          <label class="fld">إضافة الإنتاج تلقائياً لمخزون صنف (اختياري)</label>
+          <select id="mxTargetProduct"><option value="">— حساب المعجن فقط —</option></select>
+        </div>
+        <div>
+          <label class="fld">ملاحظة للحلة (اختياري)</label>
+          <input id="mxBatchNote" placeholder="مثال: الحلة الأولى الصبح">
+        </div>
+      </div>
+      <div id="mxPreviewAlert" class="alert-banner info" style="margin-bottom:10px"></div>
+      <div class="row" style="gap:8px;margin-bottom:10px">
+        <button class="btn btn-success" type="button" data-action="addDoughBatch">+ تسجيل حلة عجين اليوم</button>
+        <button class="btn btn-secondary" type="button" data-action="saveFlourQuotaToday">💾 حفظ حصة شكاير اليوم</button>
+      </div>
+      <div id="mxBatchesTableWrap" class="table-wrap"></div>
+    </div>
+
     <div class="panel">
       <h3>إضافة صنف جديد للمنيو والمخزون</h3>
       <div class="grid-2" style="margin-bottom:10px">
@@ -1167,6 +1365,9 @@ input, select, textarea{
           <div><label class="fld">اسم المحل / الفرن</label><input id="setStoreName"></div>
           <div><label class="fld">الوصف أسفل الاسم</label><input id="setStoreSub"></div>
           <div><label class="fld">سعر الرغيف المدعم (ج.م)</label><input id="setSubBreadPrice" type="number" min="0" step="any"></div>
+          <div><label class="fld">سعر رغيف العيش الحر (ج.م)</label><input id="setFreeBreadPrice" type="number" min="0" step="any"></div>
+          <div><label class="fld">سعر الكيس / الشنطة (ج.م)</label><input id="setBagPrice" type="number" min="0" step="any"></div>
+          <div><label class="fld">حصة شكاير الدقيق اليومية الافتراضية</label><input id="setDefaultFlourQuota" type="number" min="0" step="0.5"></div>
           <div><label class="fld">رسوم التوصيل الافتراضية (ج.م)</label><input id="setDelivery" type="number" min="0" step="any"></div>
           <div><label class="fld">حد تنبيه انخفاض المخزون</label><input id="setLowStock" type="number" min="0" step="any"></div>
           <div><label class="fld">رمز PIN للمدير (الافتراضي: 1234)</label><input id="setPin" type="password" inputmode="numeric"></div>
@@ -1217,6 +1418,9 @@ input, select, textarea{
       address: '',
       footer: 'شكراً لزيارتكم ❤️ قبعة القش دائماً في خدمتكم',
       subBreadPrice: 0.20,
+      freeBreadPrice: 2.00,
+      bagPrice: 1.00,
+      defaultFlourQuota: 5,
       deliveryFee: 15,
       lowStock: 5,
       adminPin: '1234'
@@ -1245,13 +1449,19 @@ input, select, textarea{
     loyalCustomers: [],
     workers: [],
     workerDraws: [],
+    doughBatches: [],
+    tuktukRuns: [],
+    flourQuotaDate: '',
+    flourQuotaToday: 5,
     nextBranchId: 2,
     nextProductId: 1,
     nextOrderId: 1,
     nextExpenseId: 1,
     nextLoyalId: 1,
     nextWorkerId: 1,
-    nextDrawId: 1
+    nextDrawId: 1,
+    nextBatchId: 1,
+    nextTuktukRunId: 1
   };
 
   let state = JSON.parse(JSON.stringify(defaultState));
@@ -1262,10 +1472,22 @@ input, select, textarea{
   let onlyCratesFilter = false;
   let pinInputBuffer = '';
   let onPinSuccessCallback = null;
+  let currentAccount = null; // { username, role: 'owner'|'user', displayName }
+
+  function sanitizeStorageSegment(str){
+    return String(str || '').trim().toLowerCase().replace(/[^a-z0-9_\u0600-\u06ff-]+/g, '_');
+  }
+
+  function getActiveStorageKey(){
+    if (!currentAccount || !currentAccount.username) return null;
+    return STORAGE_KEY + '_u_' + sanitizeStorageSegment(currentAccount.username);
+  }
 
   function saveState(){
+    const key = getActiveStorageKey();
+    if (!key) return true; // لا نكتب فوق بيانات أي حساب قبل تسجيل الدخول
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(key, JSON.stringify(state));
       return true;
     } catch (e) {
       console.error('POS storage error:', e);
@@ -1275,8 +1497,23 @@ input, select, textarea{
   }
 
   function loadState(){
+    const key = getActiveStorageKey();
+    state = JSON.parse(JSON.stringify(defaultState));
+    if (!key) {
+      normalizeAndCarryoverLoyal();
+      normalizeWorkersToday();
+      return;
+    }
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      let raw = localStorage.getItem(key);
+      // ترحيل البيانات القديمة فقط لحساب المالك (owner) حتى يبدأ كل عميل جديد بسجل نظيف ومعزول تماماً.
+      if (!raw && currentAccount && currentAccount.role === 'owner') {
+        const legacyRaw = localStorage.getItem(STORAGE_KEY);
+        if (legacyRaw) {
+          raw = legacyRaw;
+          localStorage.setItem(key, legacyRaw);
+        }
+      }
       if (raw) {
         const parsed = JSON.parse(raw);
         state = Object.assign(JSON.parse(JSON.stringify(defaultState)), parsed);
@@ -1284,7 +1521,7 @@ input, select, textarea{
         if (!Array.isArray(state.branches) || !state.branches.length) {
           state.branches = JSON.parse(JSON.stringify(defaultState.branches));
         }
-        ['products','orders','expenses','parkedOrders','loyalCustomers','workers','workerDraws'].forEach(k => {
+        ['products','orders','expenses','parkedOrders','loyalCustomers','workers','workerDraws','doughBatches','tuktukRuns'].forEach(k => {
           if (!Array.isArray(state[k])) state[k] = [];
         });
       }
@@ -1293,6 +1530,20 @@ input, select, textarea{
     }
     normalizeAndCarryoverLoyal();
     normalizeWorkersToday();
+  }
+
+  function switchAccountWorkspace(account){
+    currentAccount = account || null;
+    isAdmin = false;
+    cart = [];
+    selectedLoyalId = null;
+    onlyCratesFilter = false;
+    pinInputBuffer = '';
+    onPinSuccessCallback = null;
+    loadState();
+    if (typeof window.onOrderTypeChange === 'function') window.onOrderTypeChange();
+    renderAll();
+    updateOwnerHeaderBtn();
   }
 
   function esc(str){
@@ -1519,7 +1770,7 @@ input, select, textarea{
   };
 
   function activateTabDom(tabName){
-    const tabs = ['cashier', 'loyal', 'workers', 'menu', 'sales', 'expenses', 'reports', 'settings'];
+    const tabs = ['cashier', 'loyal', 'tuktuk', 'workers', 'menu', 'sales', 'expenses', 'reports', 'settings'];
     tabs.forEach(t => {
       const sec = document.getElementById('tab-' + t);
       const btn = document.getElementById('tabBtn-' + t);
@@ -1531,12 +1782,13 @@ input, select, textarea{
       cashierStats.classList.toggle('hidden', tabName !== 'cashier');
     }
     if (tabName === 'loyal') renderLoyalCustomers();
+    if (tabName === 'tuktuk') renderTuktukTab();
     if (tabName === 'workers') renderWorkersTab();
     if (tabName === 'settings') fillSettingsForm();
     if (tabName === 'reports') renderReports();
     if (tabName === 'sales') renderSales();
     if (tabName === 'expenses') renderExpenses();
-    if (tabName === 'menu') renderProductsTable();
+    if (tabName === 'menu') { renderDoughMixer(); renderProductsTable(); }
   }
 
   /* ================== التموين والخبز المدعم ================== */
@@ -1626,9 +1878,18 @@ input, select, textarea{
     state.loyalCustomers.forEach(c => {
       if (!c.code) { c.code = String(100 + c.id); changed = true; }
       if (typeof c.dailyQuota !== 'number') { c.dailyQuota = Number(c.dailyQuota || 5); changed = true; }
-      if (typeof c.monthlyQuota !== 'number') { c.monthlyQuota = Number(c.monthlyQuota || 150); changed = true; }
+      if (typeof c.monthlyQuota !== 'number') { c.monthlyQuota = Number(c.monthlyQuota || c.dailyQuota * 30 || 150); changed = true; }
       if (!Number.isFinite(Number(c.carryoverBalance))) { c.carryoverBalance = 0; changed = true; }
       c.carryoverBalance = Math.max(0, Number(c.carryoverBalance || 0));
+      if (!Number.isFinite(Number(c.dailyFreeBread))) { c.dailyFreeBread = 0; changed = true; }
+      c.dailyFreeBread = Math.max(0, Math.floor(Number(c.dailyFreeBread || 0)));
+      if (!['شهري', 'أسبوعي', 'يومي'].includes(c.billingCycle)) { c.billingCycle = 'شهري'; changed = true; }
+      if (typeof c.usesBag !== 'boolean') { c.usesBag = Boolean(c.usesBag); changed = true; }
+      if (typeof c.isDelivery !== 'boolean') { c.isDelivery = Boolean(c.isDelivery); changed = true; }
+      if (!Number.isFinite(Number(c.bagsUsedThisMonth))) { c.bagsUsedThisMonth = 0; changed = true; }
+      c.bagsUsedThisMonth = Math.max(0, Math.floor(Number(c.bagsUsedThisMonth || 0)));
+      if (!Number.isFinite(Number(c.debtBalance))) { c.debtBalance = 0; changed = true; }
+      c.debtBalance = Math.max(0, Number(c.debtBalance || 0));
       if (typeof c.monthlyUsed !== 'number') { c.monthlyUsed = Number(c.monthlyUsed || 0); changed = true; }
       if (typeof c.cratesOpen !== 'number') { c.cratesOpen = Number(c.cratesOpen || 0); changed = true; }
       if (typeof c.leftCard !== 'boolean') { c.leftCard = Boolean(c.leftCard); changed = true; }
@@ -1636,10 +1897,11 @@ input, select, textarea{
       if (!c.lastCheckDate) { c.lastCheckDate = t; changed = true; }
       if (!Array.isArray(c.logs)) c.logs = [];
 
-      // تجديد الحصة الشهرية تلقائيًا مع الاحتفاظ برصيد الأيام التي لم تُصرف.
+      // تجديد الحصة الشهرية تلقائيًا مع الاحتفاظ برصيد الأيام التي لم تُصرف والآجل.
       if (c.monthKey !== mStr) {
         c.monthKey = mStr;
         c.monthlyUsed = 0;
+        c.bagsUsedThisMonth = 0;
         changed = true;
         addLoyalLog(c, `تم تجديد الحصة الشهرية تلقائيًا لشهر ${mStr}`);
       }
@@ -1673,15 +1935,100 @@ input, select, textarea{
       time: new Date().toLocaleString('ar-EG'),
       text
     });
-    if (customer.logs.length > 30) customer.logs.length = 30;
+    if (customer.logs.length > 40) customer.logs.length = 40;
   }
+
+  function computeBreadAvailability(){
+    const t = todayISO();
+    const todayBatches = (state.doughBatches || []).filter(b => b.iso_date === t);
+    const producedToday = todayBatches.reduce((s, b) => s + Number(b.totalLoaves || 0), 0);
+
+    // الأرغفة المصروفة اليوم (تموين + حر) من الفواتير المكتملة
+    let issuedToday = 0;
+    (state.orders || []).forEach(o => {
+      if (o.iso_date !== t || o.status === 'cancelled') return;
+      if (Number(o.loavesIssued || 0) > 0) {
+        issuedToday += Number(o.loavesIssued || 0);
+      } else {
+        (o.items || []).forEach(it => {
+          if (/خبز|عيش|رغيف/.test(String(it.name || '') + ' ' + String(it.category || ''))) {
+            issuedToday += Number(it.qty || 0);
+          }
+        });
+      }
+    });
+
+    const pendingCustomers = state.loyalCustomers.filter(c => c.lastPickupDate !== t && Number(c.dailyQuota || 0) > 0);
+    const pendingNeed = pendingCustomers.reduce((s, c) => s + Math.max(0, Number(c.dailyQuota || 0)), 0);
+
+    let hasProductionSource = false;
+    let totalPool = 0;
+    if (producedToday > 0) {
+      hasProductionSource = true;
+      totalPool = producedToday;
+    } else {
+      const breadStock = (state.products || [])
+        .filter(p => /خبز|عيش/.test(String(p.name || '') + ' ' + String(p.category || '')))
+        .reduce((s, p) => s + Math.max(0, Number(p.stock || 0)), 0);
+      if (breadStock > 0) {
+        hasProductionSource = true;
+        totalPool = breadStock + issuedToday;
+      }
+    }
+    const remainingLoaves = Math.max(0, totalPool - issuedToday);
+    return {
+      hasProductionSource,
+      producedToday,
+      issuedToday,
+      remainingLoaves,
+      pendingCount: pendingCustomers.length,
+      pendingNeed
+    };
+  }
+
+  function renderBreadShortageAlert(){
+    const alertEl = document.getElementById('breadShortageAlert');
+    if (!alertEl) return;
+    const info = computeBreadAvailability();
+    if (!info.hasProductionSource || info.pendingCount === 0) {
+      alertEl.classList.add('hidden');
+      alertEl.textContent = '';
+      return;
+    }
+    if (info.remainingLoaves <= 0) {
+      alertEl.classList.remove('hidden');
+      alertEl.className = 'alert-banner danger';
+      alertEl.style.order = '-10';
+      alertEl.innerHTML = `🚨 تحذير عاجل: العيش خلص تماماً وما زال هناك <b>${info.pendingCount} عميل دائم</b> لم يصرفوا حصتهم (مطلوب <b>${info.pendingNeed} رغيف</b>)!`;
+    } else if (info.remainingLoaves < info.pendingNeed) {
+      const deficit = info.pendingNeed - info.remainingLoaves;
+      alertEl.classList.remove('hidden');
+      alertEl.className = 'alert-banner warn';
+      alertEl.style.order = '-10';
+      alertEl.innerHTML = `⚠️ تنبيه نقص عيش: المتبقي <b>${info.remainingLoaves} رغيف</b> فقط، والعملاء المنتظرون (<b>${info.pendingCount} عميل</b>) يحتاجون <b>${info.pendingNeed} رغيف</b> — يوجد عجز متوقع <b>${deficit} رغيف</b>! قلّل بيع العيش الحر أو سجّل حلة عجين جديدة.`;
+    } else {
+      alertEl.classList.add('hidden');
+      alertEl.textContent = '';
+    }
+  }
+
+  window.autoCalcLoyalMonthlyQuota = function(){
+    const daily = Math.max(0, Number(document.getElementById('loyalDailyQuota')?.value || 0));
+    const monthlyInp = document.getElementById('loyalMonthlyQuota');
+    if (monthlyInp) monthlyInp.value = String(Math.round(daily * 30));
+  };
 
   window.addLoyalCustomer = function(){
     const codeRaw = document.getElementById('loyalCode').value.trim();
     const name = document.getElementById('loyalName').value.trim();
     const phone = document.getElementById('loyalPhone').value.trim();
-    const dailyQuota = Math.max(0, Number(document.getElementById('loyalDailyQuota').value || 0));
-    const monthlyQuota = Math.max(0, Number(document.getElementById('loyalMonthlyQuota').value || 0));
+    const dailyQuota = Math.max(0, Math.floor(Number(document.getElementById('loyalDailyQuota').value || 0)));
+    const monthlyInpVal = Number(document.getElementById('loyalMonthlyQuota').value);
+    const monthlyQuota = Number.isFinite(monthlyInpVal) && monthlyInpVal > 0 ? Math.floor(monthlyInpVal) : dailyQuota * 30;
+    const dailyFreeBread = Math.max(0, Math.floor(Number(document.getElementById('loyalDailyFreeBread')?.value || 0)));
+    const billingCycle = document.getElementById('loyalBillingCycle')?.value || 'شهري';
+    const usesBag = Boolean(document.getElementById('loyalUsesBag')?.checked);
+    const isDelivery = Boolean(document.getElementById('loyalIsDelivery')?.checked);
     const carryoverBalance = 0;
     const leftCard = Boolean(document.getElementById('loyalLeftCard').checked);
 
@@ -1705,6 +2052,12 @@ input, select, textarea{
       phone,
       dailyQuota,
       monthlyQuota,
+      dailyFreeBread,
+      billingCycle,
+      usesBag,
+      isDelivery,
+      bagsUsedThisMonth: 0,
+      debtBalance: 0,
       monthlyUsed: 0,
       monthKey: currentMonthStr(),
       carryoverBalance,
@@ -1712,12 +2065,13 @@ input, select, textarea{
       leftCard,
       lastPickupDate: '',
       lastCheckDate: todayISO(),
-      logs: [{ time: new Date().toLocaleString('ar-EG'), text: `إضافة العميل بكود ${code}` }]
+      logs: [{ time: new Date().toLocaleString('ar-EG'), text: `إضافة العميل بكود ${code} (حصة يومية: ${dailyQuota}، حر يومي: ${dailyFreeBread}، دفع: ${billingCycle})` }]
     };
 
     state.loyalCustomers.push(cust);
-    ['loyalCode','loyalName','loyalPhone'].forEach(id => { document.getElementById(id).value = ''; });
-    document.getElementById('loyalLeftCard').checked = false;
+    ['loyalCode','loyalName','loyalPhone'].forEach(elId => { const el = document.getElementById(elId); if (el) el.value = ''; });
+    const fb = document.getElementById('loyalDailyFreeBread'); if (fb) fb.value = '0';
+    ['loyalLeftCard','loyalUsesBag','loyalIsDelivery'].forEach(elId => { const el = document.getElementById(elId); if (el) el.checked = false; });
     saveState();
     renderAll();
     toast(`تمت إضافة العميل «${name}» بكود (${code}) ✓`, 'ok');
@@ -1730,6 +2084,36 @@ input, select, textarea{
       .toLowerCase();
   }
 
+  window.onQuickLoyalCodeInput = function(){
+    const code = normalizeLoyalCode(document.getElementById('quickLoyalCode')?.value);
+    if (!code) {
+      selectedLoyalId = null;
+      renderLoyalCashierBanner();
+      window.previewQuickPickup();
+      return;
+    }
+    const cust = state.loyalCustomers.find(c => normalizeLoyalCode(c.code) === code);
+    if (cust) {
+      selectedLoyalId = cust.id;
+      const subInp = document.getElementById('quickSubQty');
+      const freeInp = document.getElementById('quickFreeQty');
+      const bagChk = document.getElementById('quickAddBag');
+      const paySel = document.getElementById('quickPayMethod');
+      if (subInp) subInp.value = cust.lastPickupDate === todayISO() ? '0' : String(Number(cust.dailyQuota || 0));
+      if (freeInp) freeInp.value = String(Number(cust.dailyFreeBread || 0));
+      if (bagChk) bagChk.checked = Boolean(cust.usesBag);
+      if (paySel && (cust.billingCycle === 'شهري' || cust.billingCycle === 'أسبوعي')) {
+        paySel.value = 'آجل';
+      } else if (paySel) {
+        paySel.value = 'كاش';
+      }
+      renderLoyalCashierBanner();
+      window.previewQuickPickup();
+    } else {
+      window.previewQuickPickup();
+    }
+  };
+
   window.lookupLoyalByCode = function(){
     normalizeAndCarryoverLoyal();
     const code = normalizeLoyalCode(document.getElementById('quickLoyalCode')?.value);
@@ -1737,12 +2121,145 @@ input, select, textarea{
       toast('اكتب كود العميل أولاً', 'warn');
       return;
     }
-    const cust = state.loyalCustomers.find(c => String(c.code || '').toLowerCase() === code);
+    const cust = state.loyalCustomers.find(c => normalizeLoyalCode(c.code) === code);
     if (!cust) {
       toast(`لا يوجد عميل دائم بالكود «${code}»`, 'err');
       return;
     }
     selectLoyalCustomer(cust.id);
+  };
+
+  function calcQuickPickupTotals(cust){
+    const subPrice = Number(state.settings.subBreadPrice ?? 0.20);
+    const freePrice = Number(state.settings.freeBreadPrice ?? 2.00);
+    const bagPrice = Number(state.settings.bagPrice ?? 1.00);
+    const rawSubVal = document.getElementById('quickSubQty')?.value;
+    const subQty = cust
+      ? (cust.lastPickupDate === todayISO() ? 0 : (rawSubVal === '' || rawSubVal === undefined ? Number(cust.dailyQuota || 0) : Math.max(0, Math.floor(Number(rawSubVal || 0)))))
+      : 0;
+    const freeQty = Math.max(0, Math.floor(Number(document.getElementById('quickFreeQty')?.value || 0)));
+    const addBag = Boolean(document.getElementById('quickAddBag')?.checked);
+    const payMethod = document.getElementById('quickPayMethod')?.value || 'كاش';
+    const total = Number(((subQty * subPrice) + (freeQty * freePrice) + (addBag ? bagPrice : 0)).toFixed(2));
+    const rawPaid = document.getElementById('quickPaidNow')?.value;
+    let paidNow;
+    if (rawPaid !== '' && rawPaid !== undefined && !Number.isNaN(Number(rawPaid))) {
+      paidNow = Math.max(0, Math.min(total, Number(rawPaid)));
+    } else {
+      paidNow = payMethod === 'آجل' ? 0 : total;
+    }
+    const debtAdded = Number(Math.max(0, total - paidNow).toFixed(2));
+    return { subQty, freeQty, addBag, payMethod, subPrice, freePrice, bagPrice, total, paidNow, debtAdded };
+  }
+
+  window.previewQuickPickup = function(){
+    const fpBadge = document.getElementById('quickFreePriceBadge');
+    if (fpBadge) fpBadge.textContent = Number(state.settings.freeBreadPrice ?? 2).toFixed(2);
+    const bpBadge = document.getElementById('quickBagPriceBadge');
+    if (bpBadge) bpBadge.textContent = Number(state.settings.bagPrice ?? 1).toFixed(2);
+
+    const cust = selectedLoyalId ? state.loyalCustomers.find(c => c.id === Number(selectedLoyalId)) : null;
+    const t = calcQuickPickupTotals(cust);
+    const sumEl = document.getElementById('quickPickupSummary');
+    if (sumEl) {
+      if (t.subQty === 0 && t.freeQty === 0 && !t.addBag) {
+        sumEl.innerHTML = '';
+      } else {
+        let extraNote = '';
+        if (cust && cust.lastPickupDate !== todayISO()) {
+          const diff = Number(cust.dailyQuota || 0) - t.subQty;
+          if (diff > 0) extraNote = ` • <span class="green">يرحّل للرصيد: +${diff} رغيف</span>`;
+          else if (diff < 0) extraNote = ` • <span class="amber">يُسحب من الرصيد: ${Math.abs(diff)} رغيف</span>`;
+        }
+        sumEl.innerHTML = `الإجمالي: <b>${money(t.total)}</b> • مدفوع: <b class="green">${money(t.paidNow)}</b>${t.debtAdded > 0 ? ` • <b class="red">آجل: ${money(t.debtAdded)}</b>` : ''}${extraNote}`;
+      }
+    }
+
+    const warnEl = document.getElementById('quickFreeWarnBanner');
+    if (warnEl) {
+      const av = computeBreadAvailability();
+      if (av.hasProductionSource && av.pendingCount > 0 && (t.freeQty > 0 || t.subQty > 0)) {
+        const custNeedDeduct = (cust && cust.lastPickupDate !== todayISO()) ? Number(cust.dailyQuota || 0) : 0;
+        const otherPendingNeed = Math.max(0, av.pendingNeed - custNeedDeduct);
+        const remainingAfter = av.remainingLoaves - (t.subQty + t.freeQty);
+        if (remainingAfter < 0) {
+          warnEl.classList.remove('hidden');
+          warnEl.className = 'alert-banner danger';
+          warnEl.innerHTML = `🚨 العيش المتبقي (<b>${av.remainingLoaves} رغيف</b>) لا يكفي هذه الكمية!`;
+        } else if (remainingAfter < otherPendingNeed) {
+          const shortBy = otherPendingNeed - remainingAfter;
+          warnEl.classList.remove('hidden');
+          warnEl.className = 'alert-banner warn';
+          warnEl.innerHTML = `⚠️ تحذير: لو صرفت <b>${t.freeQty} عيش حر</b> هيتبقى <b>${remainingAfter} رغيف</b> فقط، وباقي العملاء يحتاجون <b>${otherPendingNeed} رغيف</b> (عجز ${shortBy} رغيف)!`;
+        } else {
+          warnEl.classList.add('hidden');
+        }
+      } else {
+        warnEl.classList.add('hidden');
+      }
+    }
+    renderBreadShortageAlert();
+  };
+
+  window.quickSellFreeBreadOnly = function(){
+    const freeQty = Math.max(0, Math.floor(Number(document.getElementById('quickFreeQty')?.value || 0)));
+    const addBag = Boolean(document.getElementById('quickAddBag')?.checked);
+    if (freeQty <= 0 && !addBag) {
+      toast('اكتب عدد أرغفة العيش الحر أولاً', 'warn');
+      document.getElementById('quickFreeQty')?.focus();
+      return;
+    }
+    const cust = selectedLoyalId ? state.loyalCustomers.find(c => c.id === Number(selectedLoyalId)) : null;
+    const freePrice = Number(state.settings.freeBreadPrice ?? 2.00);
+    const bagPrice = Number(state.settings.bagPrice ?? 1.00);
+    const payMethod = document.getElementById('quickPayMethod')?.value || 'كاش';
+    const total = Number(((freeQty * freePrice) + (addBag ? bagPrice : 0)).toFixed(2));
+    const rawPaid = document.getElementById('quickPaidNow')?.value;
+    const paidNow = (rawPaid !== '' && rawPaid !== undefined && !Number.isNaN(Number(rawPaid)))
+      ? Math.max(0, Math.min(total, Number(rawPaid)))
+      : (payMethod === 'آجل' ? 0 : total);
+    const debtAdded = Number(Math.max(0, total - paidNow).toFixed(2));
+
+    if (debtAdded > 0 && !cust) {
+      toast('لتسجيل مبلغ آجل على عميل، اكتب كود العميل أولاً', 'warn');
+      return;
+    }
+
+    const items = [];
+    if (freeQty > 0) items.push({ name: 'عيش حر', price: freePrice, qty: freeQty, category: 'مخبوزات حرة' });
+    if (addBag) items.push({ name: 'كيس / شنطة', price: bagPrice, qty: 1, category: 'مستلزمات' });
+
+    state.orders.unshift({
+      id: state.nextOrderId++,
+      iso_date: todayISO(),
+      created_at: new Date().toLocaleString('ar-EG'),
+      orderType: 'تيك أواي',
+      customer: cust ? cust.name : 'عميل عيش حر',
+      payment: debtAdded > 0 ? 'آجل (شكك)' : payMethod,
+      subTotal: total,
+      discount: 0,
+      delivery: 0,
+      total,
+      paid: paidNow,
+      balanceDue: debtAdded,
+      loavesIssued: freeQty,
+      items,
+      status: 'completed'
+    });
+
+    if (cust) {
+      if (debtAdded > 0) cust.debtBalance = Number((Number(cust.debtBalance || 0) + debtAdded).toFixed(2));
+      if (addBag) cust.bagsUsedThisMonth = Number(cust.bagsUsedThisMonth || 0) + 1;
+      addLoyalLog(cust, `شراء ${freeQty} عيش حر${addBag ? ' + شنطة' : ''} — مدفوع ${money(paidNow)}${debtAdded > 0 ? ` — آجل ${money(debtAdded)}` : ''}`);
+    }
+
+    document.getElementById('quickFreeQty').value = '0';
+    document.getElementById('quickPaidNow').value = '';
+    saveState();
+    playBeep(760, 0.14);
+    renderAll();
+    window.previewQuickPickup();
+    toast(`تم بيع ${freeQty} عيش حر (${money(total)})${debtAdded > 0 ? ` • آجل: ${money(debtAdded)}` : ''} ✓`, 'ok');
   };
 
   window.quickPickupLoyalByCode = function(){
@@ -1762,40 +2279,58 @@ input, select, textarea{
       return;
     }
     const alreadyPickedToday = cust.lastPickupDate === todayISO();
-    selectLoyalCustomer(cust.id, true);
-    // الصرف السريع يسجل الحصة مباشرة، مع بقاء فحص منع التكرار والحصة الشهرية.
-    window.pickupDailyQuota(cust.id);
+    selectedLoyalId = cust.id;
+    window.pickupDailyQuota(cust.id, true);
 
-    // بعد نجاح الصرف: إخفاء العميل السابق ومسح الكود وتجهيز الخانة للعميل التالي.
     if (!alreadyPickedToday && cust.lastPickupDate === todayISO()) {
       selectedLoyalId = null;
       if (input) input.value = '';
+      ['quickSubQty', 'quickPaidNow'].forEach(elId => { const el = document.getElementById(elId); if (el) el.value = ''; });
+      const freeInp = document.getElementById('quickFreeQty'); if (freeInp) freeInp.value = '0';
+      const bagChk = document.getElementById('quickAddBag'); if (bagChk) bagChk.checked = false;
       const nameInp = document.getElementById('generalCustName');
       if (nameInp && nameInp.value.trim() === String(cust.name || '').trim()) nameInp.value = '';
       renderLoyalCashierBanner();
+      window.previewQuickPickup();
       window.calcSubsidizedQuota();
     }
     input?.focus();
   };
 
   function selectLoyalCustomer(id, silent){
-    const cust = state.loyalCustomers.find(c => c.id === id);
+    const numId = Number(id);
+    const cust = state.loyalCustomers.find(c => c.id === numId);
     if (!cust) return;
     selectedLoyalId = cust.id;
     const codeInp = document.getElementById('quickLoyalCode');
     if (codeInp) codeInp.value = cust.code;
+    const subInp = document.getElementById('quickSubQty');
+    if (subInp) subInp.value = cust.lastPickupDate === todayISO() ? '0' : String(Number(cust.dailyQuota || 0));
+    const freeInp = document.getElementById('quickFreeQty');
+    if (freeInp) freeInp.value = String(Number(cust.dailyFreeBread || 0));
+    const bagChk = document.getElementById('quickAddBag');
+    if (bagChk) bagChk.checked = Boolean(cust.usesBag);
+    const paySel = document.getElementById('quickPayMethod');
+    if (paySel) paySel.value = (cust.billingCycle === 'شهري' || cust.billingCycle === 'أسبوعي') ? 'آجل' : 'كاش';
+    const paidInp = document.getElementById('quickPaidNow');
+    if (paidInp) paidInp.value = '';
     const nameInp = document.getElementById('generalCustName');
     if (nameInp && !nameInp.value.trim()) nameInp.value = cust.name;
     renderLoyalCashierBanner();
+    window.previewQuickPickup();
     window.calcSubsidizedQuota();
     if (!silent) toast(`تم تحميل العميل «${cust.name}» (كود ${cust.code})`, 'ok');
   }
 
   window.clearSelectedLoyal = function(){
     selectedLoyalId = null;
-    const codeInp = document.getElementById('quickLoyalCode');
-    if (codeInp) codeInp.value = '';
+    const codeInp = document.getElementById('quickLoyalCode'); if (codeInp) codeInp.value = '';
+    const subInp = document.getElementById('quickSubQty'); if (subInp) subInp.value = '';
+    const freeInp = document.getElementById('quickFreeQty'); if (freeInp) freeInp.value = '0';
+    const paidInp = document.getElementById('quickPaidNow'); if (paidInp) paidInp.value = '';
+    const bagChk = document.getElementById('quickAddBag'); if (bagChk) bagChk.checked = false;
     renderLoyalCashierBanner();
+    window.previewQuickPickup();
     window.calcSubsidizedQuota();
   };
 
@@ -1807,7 +2342,7 @@ input, select, textarea{
       banner.innerHTML = '';
       return;
     }
-    const c = state.loyalCustomers.find(x => x.id === selectedLoyalId);
+    const c = state.loyalCustomers.find(x => x.id === Number(selectedLoyalId));
     if (!c) {
       banner.classList.add('hidden');
       return;
@@ -1815,6 +2350,7 @@ input, select, textarea{
     const pickedToday = c.lastPickupDate === todayISO();
     const monthlyRem = Math.max(0, Number(c.monthlyQuota || 0) - Number(c.monthlyUsed || 0));
     const crates = Number(c.cratesOpen || 0);
+    const debt = Number(c.debtBalance || 0);
 
     banner.classList.remove('hidden');
     banner.className = 'alert-banner ' + (crates > 0 ? 'danger' : (pickedToday ? 'warn' : 'ok'));
@@ -1822,32 +2358,42 @@ input, select, textarea{
       <div class="row between">
         <div>
           <b>${esc(c.name)}</b> <span class="badge badge-blue">كود ${esc(c.code)}</span>
+          <span class="badge badge-gray">${esc(c.billingCycle || 'شهري')}</span>
           ${c.leftCard ? '<span class="badge badge-amber">بطاقة بالفرن</span>' : ''}
+          ${c.usesBag ? '<span class="badge badge-blue">🛍️ شنطة</span>' : ''}
+          ${c.isDelivery ? '<span class="badge badge-green">🛺 تكتك</span>' : ''}
         </div>
         <div>
           ${pickedToday
-            ? '<span class="badge badge-red">صرف اليوم ✓ (ممنوع التكرار)</span>'
+            ? '<span class="badge badge-red">صرف اليوم ✓</span>'
             : '<span class="badge badge-green">لم يصرف اليوم</span>'
           }
         </div>
       </div>
       <div style="margin-top:6px;font-size:.82rem">
-        حصة اليوم: <b>${c.dailyQuota}</b> رغيف (مرة واحدة فقط) • رصيد أيام فائتة: <b>${Number(c.carryoverBalance || 0)}</b> رغيف • متبقي الحد الشهري: <b>${monthlyRem}/${c.monthlyQuota}</b>
+        تموين اليوم: <b>${c.dailyQuota}</b> • حر يومي: <b>${Number(c.dailyFreeBread || 0)}</b> • رصيد أيام فائتة: <b>${Number(c.carryoverBalance || 0)}</b> • متبقي الشهري: <b>${monthlyRem}/${c.monthlyQuota}</b>
+        ${debt > 0 ? ` • <b class="red">آجل عليه: ${money(debt)}</b>` : ''}
       </div>
       ${crates > 0 ? `<div style="margin-top:4px;color:var(--danger)">⚠️ تنبيه: على هذا العميل <b>${crates} قفص</b> لم يُرجع!</div>` : ''}
       <div class="row" style="margin-top:8px;gap:6px">
         <button class="btn btn-sm btn-success" type="button" data-action="pickupDailyQuota" data-arg="${c.id}">🥖 صرف اليوم + الرصيد</button>
         <button class="btn btn-sm btn-warning" type="button" data-action="adjustCrate" data-arg="${c.id}|1">+1 قفص (تسليم)</button>
         ${crates > 0 ? `<button class="btn btn-sm btn-info" type="button" data-action="adjustCrate" data-arg="${c.id}|-1">-1 قفص (إرجاع)</button>` : ''}
+        ${debt > 0 ? `<button class="btn btn-sm btn-primary" type="button" data-action="openSettleDebtModal" data-arg="${c.id}">💵 تسديد آجل</button>` : ''}
       </div>
     `;
   }
 
-  window.pickupDailyQuota = function(id){
+  window.pickupDailyQuota = function(id, useQuickForm){
     normalizeAndCarryoverLoyal();
-    const c = state.loyalCustomers.find(x => x.id === id);
+    const numId = Number(id);
+    const c = state.loyalCustomers.find(x => x.id === numId);
     if (!c) return;
     const t = todayISO();
+    const fromQuick = Boolean(useQuickForm) || selectedLoyalId === c.id;
+    const quickFree = fromQuick ? Math.max(0, Math.floor(Number(document.getElementById('quickFreeQty')?.value || 0))) : Math.max(0, Number(c.dailyFreeBread || 0));
+    const addBag = fromQuick ? Boolean(document.getElementById('quickAddBag')?.checked) : Boolean(c.usesBag);
+
     if (c.lastPickupDate === t) {
       playBeep(320, 0.2);
       toast(`تنبيه: العميل «${c.name}» صرف حصته اليوم بالفعل (مرة واحدة يومياً فقط)!`, 'err');
@@ -1857,32 +2403,177 @@ input, select, textarea{
     }
 
     const daily = Math.max(0, Number(c.dailyQuota || 0));
-    if (daily <= 0) {
-      toast('لا توجد حصة يومية محددة لهذا العميل', 'warn');
-      return;
-    }
-
     const carry = Math.max(0, Number(c.carryoverBalance || 0));
     const available = daily + carry;
     const monthlyRem = Number(c.monthlyQuota || 0) > 0
       ? Math.max(0, Number(c.monthlyQuota || 0) - Number(c.monthlyUsed || 0))
       : available;
-    const actualGive = Math.min(available, monthlyRem);
-    if (actualGive <= 0) {
-      toast(`انتهت الحصة الشهرية المحددة للعميل «${c.name}» (${c.monthlyQuota} رغيف)`, 'err');
+
+    // إذا حدد المستخدم كمية جزئية في الصرف السريع (مثلاً 10 من 30) يرحّل الباقي (20) لرصيد الأيام الفائتة!
+    const rawSubVal = fromQuick ? document.getElementById('quickSubQty')?.value : '';
+    const hasCustomSub = fromQuick && rawSubVal !== '' && rawSubVal !== undefined && !Number.isNaN(Number(rawSubVal));
+    let requested = hasCustomSub ? Math.max(0, Math.floor(Number(rawSubVal))) : available;
+
+    if (requested > available) {
+      toast(`أقصى كمية متاحة للعميل اليوم (الحصة + الرصيد) هي ${available} رغيف`, 'warn');
+      requested = available;
+    }
+    const actualGive = Math.min(requested, monthlyRem);
+    if (actualGive <= 0 && quickFree <= 0) {
+      toast(`انتهت الحصة الشهرية أو لا توجد حصة للعميل «${c.name}»`, 'err');
       return;
     }
 
-    const carryUsed = Math.min(carry, actualGive);
+    // حساب الترحيل / السحب من رصيد الأيام الفائتة:
+    let newCarry = carry;
+    let carryUsed = 0;
+    let addedToCarry = 0;
+    if (actualGive < daily) {
+      addedToCarry = daily - actualGive;
+      newCarry = carry + addedToCarry;
+    } else if (actualGive > daily) {
+      carryUsed = Math.min(carry, actualGive - daily);
+      newCarry = Math.max(0, carry - carryUsed);
+    }
+
+    const subPrice = Number(state.settings.subBreadPrice ?? 0.20);
+    const freePrice = Number(state.settings.freeBreadPrice ?? 2.00);
+    const bagPrice = Number(state.settings.bagPrice ?? 1.00);
+    const total = Number(((actualGive * subPrice) + (quickFree * freePrice) + (addBag ? bagPrice : 0)).toFixed(2));
+    const payMethod = fromQuick
+      ? (document.getElementById('quickPayMethod')?.value || 'كاش')
+      : ((c.billingCycle === 'شهري' || c.billingCycle === 'أسبوعي') ? 'آجل' : 'كاش');
+    const rawPaid = fromQuick ? document.getElementById('quickPaidNow')?.value : '';
+    const paidNow = (fromQuick && rawPaid !== '' && rawPaid !== undefined && !Number.isNaN(Number(rawPaid)))
+      ? Math.max(0, Math.min(total, Number(rawPaid)))
+      : (payMethod === 'آجل' ? 0 : total);
+    const debtAdded = Number(Math.max(0, total - paidNow).toFixed(2));
+
     c.lastPickupDate = t;
-    c.carryoverBalance = Math.max(0, carry - carryUsed);
+    c.carryoverBalance = newCarry;
     c.monthlyUsed = Number(c.monthlyUsed || 0) + actualGive;
-    addLoyalLog(c, `صرف ${actualGive} رغيف تموين (منها ${carryUsed} من الرصيد المرحّل)`);
+    if (addBag) c.bagsUsedThisMonth = Number(c.bagsUsedThisMonth || 0) + 1;
+    if (debtAdded > 0) c.debtBalance = Number((Number(c.debtBalance || 0) + debtAdded).toFixed(2));
+
+    const orderItems = [];
+    if (actualGive > 0) orderItems.push({ name: 'خبز مدعم (تموين)', price: subPrice, qty: actualGive, category: 'خبز مدعم' });
+    if (quickFree > 0) orderItems.push({ name: 'عيش حر', price: freePrice, qty: quickFree, category: 'مخبوزات حرة' });
+    if (addBag) orderItems.push({ name: 'كيس / شنطة', price: bagPrice, qty: 1, category: 'مستلزمات' });
+
+    if (orderItems.length) {
+      state.orders.unshift({
+        id: state.nextOrderId++,
+        iso_date: t,
+        created_at: new Date().toLocaleString('ar-EG'),
+        orderType: c.isDelivery ? 'دليفري' : 'تيك أواي',
+        customer: `${c.name} (كود ${c.code})`,
+        payment: debtAdded > 0 ? 'آجل (شكك)' : payMethod,
+        subTotal: total,
+        discount: 0,
+        delivery: 0,
+        total,
+        paid: paidNow,
+        balanceDue: debtAdded,
+        loavesIssued: actualGive + quickFree,
+        items: orderItems,
+        status: 'completed'
+      });
+    }
+
+    const logParts = [`صرف ${actualGive} تموين`];
+    if (addedToCarry > 0) logParts.push(`(ترحيل +${addedToCarry} للرصيد)`);
+    if (carryUsed > 0) logParts.push(`(منها ${carryUsed} من الرصيد)`);
+    if (quickFree > 0) logParts.push(`+ ${quickFree} عيش حر`);
+    if (addBag) logParts.push('+ شنطة');
+    if (debtAdded > 0) logParts.push(`• آجل ${money(debtAdded)}`);
+    addLoyalLog(c, logParts.join(' '));
+
     saveState();
     playBeep(760, 0.14);
     renderAll();
     renderLoyalCashierBanner();
-    toast(`تم صرف ${actualGive} رغيف للعميل «${c.name}» ✓`, 'ok');
+    window.previewQuickPickup();
+    toast(`تم صرف ${actualGive} تموين${quickFree > 0 ? ` + ${quickFree} حر` : ''} لـ «${c.name}»${addedToCarry > 0 ? ` (تبقّى ${addedToCarry} بالرصيد)` : ''}${debtAdded > 0 ? ` • آجل: ${money(debtAdded)}` : ''} ✓`, 'ok');
+  };
+
+  window.updateLoyalFreeBread = function(id, value){
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
+    if (!c) return;
+    c.dailyFreeBread = Math.max(0, Math.floor(Number(value || 0)));
+    saveState();
+    if (selectedLoyalId === c.id) {
+      const f = document.getElementById('quickFreeQty');
+      if (f) f.value = String(c.dailyFreeBread);
+      window.previewQuickPickup();
+    }
+    renderTuktukTab();
+    toast(`تم تحديث العيش الحر اليومي لـ «${c.name}» إلى ${c.dailyFreeBread} رغيف ✓`, 'ok');
+  };
+
+  window.updateLoyalCycle = function(id, cycle){
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
+    if (!c || !['شهري', 'أسبوعي', 'يومي'].includes(cycle)) return;
+    c.billingCycle = cycle;
+    saveState();
+    renderLoyalCustomers();
+    renderTuktukTab();
+    renderLoyalCashierBanner();
+    toast(`تم تحديث نظام الدفع لـ «${c.name}» إلى ${cycle} ✓`, 'ok');
+  };
+
+  window.toggleLoyalBag = function(id){
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
+    if (!c) return;
+    c.usesBag = !c.usesBag;
+    saveState();
+    renderAll();
+    toast(c.usesBag ? `تم تفعيل الشنطة/الكيس لـ «${c.name}»` : `تم إلغاء الشنطة لـ «${c.name}»`, 'ok');
+  };
+
+  window.toggleLoyalDelivery = function(id){
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
+    if (!c) return;
+    c.isDelivery = !c.isDelivery;
+    saveState();
+    renderAll();
+    toast(c.isDelivery ? `تمت إضافة «${c.name}» لدليفري التكتك 🛺` : `تم إزالة «${c.name}» من دليفري التكتك`, 'ok');
+  };
+
+  window.openSettleDebtModal = function(id){
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
+    if (!c) return;
+    const debt = Number(c.debtBalance || 0);
+    openModal(`
+      <div class="row between" style="margin-bottom:8px">
+        <h3 style="margin:0">💵 تسديد آجل «${esc(c.name)}»</h3>
+        <button class="btn btn-sm btn-secondary" type="button" data-action="closeModal">✕</button>
+      </div>
+      <p class="muted" style="margin:0 0 8px">إجمالي المستحق عليه الآن: <b class="red">${money(debt)}</b> • الشنط هذا الشهر: <b>${Number(c.bagsUsedThisMonth || 0)}</b></p>
+      <label class="fld">المبلغ المدفوع الآن (ج.م)</label>
+      <input id="settleDebtAmount" type="number" min="0" step="any" value="${debt.toFixed(2)}" style="margin-bottom:10px">
+      <div class="row between">
+        <button class="btn btn-secondary" type="button" data-action="closeModal">إلغاء</button>
+        <button class="btn btn-success" type="button" data-action="confirmSettleDebt" data-arg="${c.id}">✓ تسجيل السداد</button>
+      </div>
+    `);
+  };
+
+  window.confirmSettleDebt = function(id){
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
+    if (!c) return;
+    const amt = Math.max(0, Number(document.getElementById('settleDebtAmount')?.value || 0));
+    if (amt <= 0) {
+      toast('أدخل مبلغ سداد صحيح', 'warn');
+      return;
+    }
+    const prev = Number(c.debtBalance || 0);
+    const paid = Math.min(prev, amt);
+    c.debtBalance = Number(Math.max(0, prev - paid).toFixed(2));
+    addLoyalLog(c, `تسديد آجل بمبلغ ${money(paid)} — المتبقي عليه: ${money(c.debtBalance)}`);
+    saveState();
+    closeModal();
+    renderAll();
+    toast(`تم تسديد ${money(paid)} من حساب «${c.name}» ✓`, 'ok');
   };
 
   window.adjustCrate = function(argStr){
@@ -1906,7 +2597,7 @@ input, select, textarea{
   };
 
   window.toggleLeftCard = function(id){
-    const c = state.loyalCustomers.find(x => x.id === id);
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
     if (!c) return;
     c.leftCard = !c.leftCard;
     addLoyalLog(c, c.leftCard ? 'تم تسجيل البطاقة كمتروكة بالفرن' : 'تم تسليم البطاقة لصاحبها');
@@ -1924,7 +2615,7 @@ input, select, textarea{
   };
 
   window.showLoyalLogsModal = function(id){
-    const c = state.loyalCustomers.find(x => x.id === id);
+    const c = state.loyalCustomers.find(x => x.id === Number(id));
     if (!c) return;
     openModal(`
       <div class="row between">
@@ -1942,9 +2633,10 @@ input, select, textarea{
   };
 
   window.deleteLoyalCustomer = function(id){
+    const numId = Number(id);
     requireAdmin(() => {
-      state.loyalCustomers = state.loyalCustomers.filter(c => c.id !== id);
-      if (selectedLoyalId === id) selectedLoyalId = null;
+      state.loyalCustomers = state.loyalCustomers.filter(c => c.id !== numId);
+      if (selectedLoyalId === numId) selectedLoyalId = null;
       saveState();
       renderAll();
       toast('تم حذف العميل الدائم', 'ok');
@@ -1957,6 +2649,7 @@ input, select, textarea{
     const leftCardsCount = list.filter(c => c.leftCard).length;
     const cratesSum = list.reduce((s, c) => s + Number(c.cratesOpen || 0), 0);
     const carrySum = list.reduce((s, c) => s + Number(c.carryoverBalance || 0), 0);
+    const debtSum = list.reduce((s, c) => s + Number(c.debtBalance || 0), 0);
 
     const elTotal = document.getElementById('loyalStatTotal');
     if (elTotal) elTotal.textContent = list.length;
@@ -1966,6 +2659,8 @@ input, select, textarea{
     if (elCrates) elCrates.textContent = cratesSum + ' قفص';
     const elCarry = document.getElementById('loyalStatCarryover');
     if (elCarry) elCarry.textContent = carrySum + ' رغيف';
+    const elDebt = document.getElementById('loyalStatDebt');
+    if (elDebt) elDebt.textContent = money(debtSum);
 
     const badge = document.getElementById('loyalCountBadge');
     if (badge) badge.textContent = list.length;
@@ -1996,8 +2691,10 @@ input, select, textarea{
           <tr>
             <th>الكود</th>
             <th>العميل</th>
-            <th>الحصة اليومية</th>
+            <th>التموين اليومي</th>
+            <th>عيش حر يومي</th>
             <th>الحصة الشهرية</th>
+            <th>الدفع / الشنطة / الآجل</th>
             <th>البطاقة والأقفاص</th>
             <th>إجراءات</th>
           </tr>
@@ -2008,6 +2705,7 @@ input, select, textarea{
             const remMonth = Math.max(0, Number(c.monthlyQuota || 0) - Number(c.monthlyUsed || 0));
             const pct = Number(c.monthlyQuota || 0) > 0 ? Math.min(100, Math.round((Number(c.monthlyUsed || 0) / Number(c.monthlyQuota || 0)) * 100)) : 0;
             const crates = Number(c.cratesOpen || 0);
+            const debt = Number(c.debtBalance || 0);
             return `
               <tr>
                 <td><span class="badge badge-blue">${esc(c.code)}</span></td>
@@ -2016,21 +2714,38 @@ input, select, textarea{
                   <small class="muted">${esc(c.phone || '-')}</small>
                 </td>
                 <td>
-                  <div>حصة اليوم: <b>${c.dailyQuota}</b> رغيف</div>
+                  <div>حصة: <b>${c.dailyQuota}</b> رغيف</div>
                   ${pickedToday ? '<span class="badge badge-amber">صرف اليوم ✓</span>' : '<span class="badge badge-green">جاهز للصرف</span>'}
                 </td>
-                <td style="min-width:140px">
-                  <div style="font-size:.8rem">منصرف: <b>${c.monthlyUsed}</b> / متبقي الحد الشهري: <b>${remMonth}</b> من ${c.monthlyQuota}</div>
-                  <div style="font-size:.8rem;color:var(--success)">رصيد أيام فائتة: <b>${Number(c.carryoverBalance || 0)}</b> رغيف</div>
+                <td style="min-width:86px">
+                  <input type="number" min="0" step="1" value="${Number(c.dailyFreeBread || 0)}" aria-label="عيش حر يومي" onchange="window.updateLoyalFreeBread(${c.id}, this.value)" style="width:74px;padding:4px 6px;min-height:34px;text-align:center">
+                </td>
+                <td style="min-width:135px">
+                  <div style="font-size:.78rem">منصرف: <b>${c.monthlyUsed}</b> / متبقي: <b>${remMonth}</b> من ${c.monthlyQuota}</div>
+                  <div style="font-size:.78rem;color:var(--success)">رصيد فائت: <b>${Number(c.carryoverBalance || 0)}</b> رغيف</div>
                   <div class="bar-track" style="margin-top:4px"><div class="bar-fill" style="width:${pct}%"></div></div>
                 </td>
+                <td style="min-width:125px">
+                  <select onchange="window.updateLoyalCycle(${c.id}, this.value)" style="padding:4px 6px;min-height:32px;font-size:.8rem;margin-bottom:4px">
+                    <option value="شهري" ${c.billingCycle === 'شهري' ? 'selected' : ''}>شهري</option>
+                    <option value="أسبوعي" ${c.billingCycle === 'أسبوعي' ? 'selected' : ''}>أسبوعي</option>
+                    <option value="يومي" ${c.billingCycle === 'يومي' ? 'selected' : ''}>يومي</option>
+                  </select>
+                  <div style="font-size:.76rem">
+                    ${c.usesBag ? `<span class="badge badge-blue">🛍️ ${Number(c.bagsUsedThisMonth || 0)} شنطة</span>` : '<span class="muted">بدون شنطة</span>'}
+                    ${debt > 0 ? `<div class="red"><b>آجل: ${money(debt)}</b></div>` : ''}
+                  </div>
+                </td>
                 <td>
-                  <div>${c.leftCard ? '<span class="badge badge-amber">بطاقة بالفرن</span>' : '<span class="badge badge-gray">بطاقة مع العميل</span>'}</div>
-                  <div style="margin-top:4px">${crates > 0 ? `<span class="badge badge-red">عليه ${crates} قفص</span>` : '<span class="badge badge-green">خالص أقفاص ✓</span>'}</div>
+                  <div>${c.leftCard ? '<span class="badge badge-amber">بطاقة بالفرن</span>' : '<span class="badge badge-gray">مع العميل</span>'}</div>
+                  <div style="margin-top:4px">${crates > 0 ? `<span class="badge badge-red">عليه ${crates} قفص</span>` : '<span class="badge badge-green">خالص ✓</span>'}</div>
                 </td>
                 <td>
                   <div class="row" style="gap:4px">
                     <button class="btn btn-sm btn-success" type="button" data-action="pickupDailyQuota" data-arg="${c.id}">صرف</button>
+                    ${debt > 0 ? `<button class="btn btn-sm btn-primary" type="button" data-action="openSettleDebtModal" data-arg="${c.id}">تسديد</button>` : ''}
+                    <button class="btn btn-sm ${c.usesBag ? 'btn-info' : 'btn-secondary'}" type="button" data-action="toggleLoyalBag" data-arg="${c.id}">شنطة</button>
+                    <button class="btn btn-sm ${c.isDelivery ? 'btn-warning' : 'btn-secondary'}" type="button" data-action="toggleLoyalDelivery" data-arg="${c.id}">تكتك</button>
                     <button class="btn btn-sm btn-warning" type="button" data-action="adjustCrate" data-arg="${c.id}|1">+قفص</button>
                     ${crates > 0 ? `<button class="btn btn-sm btn-info" type="button" data-action="adjustCrate" data-arg="${c.id}|-1">-قفص</button>` : ''}
                     <button class="btn btn-sm btn-secondary" type="button" data-action="toggleLeftCard" data-arg="${c.id}">بطاقة</button>
@@ -2041,6 +2756,344 @@ input, select, textarea{
               </tr>
             `;
           }).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  /* ================== دليفري التكتك للعملاء الدائمين ================== */
+  function getTuktukPendingSummary(){
+    const t = todayISO();
+    const deliveryAll = state.loyalCustomers.filter(c => c.isDelivery);
+    const pending = deliveryAll.filter(c => c.lastPickupDate !== t);
+    const subLoaves = pending.reduce((s, c) => s + Math.max(0, Number(c.dailyQuota || 0)), 0);
+    const freeLoaves = pending.reduce((s, c) => s + Math.max(0, Number(c.dailyFreeBread || 0)), 0);
+    const bags = pending.filter(c => c.usesBag).length;
+    const totalDebt = deliveryAll.reduce((s, c) => s + Math.max(0, Number(c.debtBalance || 0)), 0);
+    return { deliveryAll, pending, subLoaves, freeLoaves, totalLoaves: subLoaves + freeLoaves, bags, totalDebt };
+  }
+
+  window.previewTuktukDispatch = function(){
+    const box = document.getElementById('tkDispatchPreview');
+    if (!box) return;
+    const sum = getTuktukPendingSummary();
+    const loaded = Math.max(0, Math.floor(Number(document.getElementById('tkLoadedLoaves')?.value || 0)));
+    const loadedBags = Math.max(0, Math.floor(Number(document.getElementById('tkLoadedBags')?.value || 0)));
+    const diff = loaded - sum.totalLoaves;
+    if (sum.pending.length === 0) {
+      box.className = 'alert-banner info';
+      box.innerHTML = 'لا يوجد عملاء تكتك منتظرين الصرف اليوم. فعّل زر «تكتك» بجانب العملاء في تبويب العملاء الدائمين.';
+      return;
+    }
+    if (diff < 0) {
+      box.className = 'alert-banner warn';
+      box.innerHTML = `⚠️ المحمّل (<b>${loaded}</b> رغيف) أقل من المطلوب (<b>${sum.totalLoaves}</b> رغيف) — عجز <b>${Math.abs(diff)} رغيف</b>! الشنط: محمّل ${loadedBags} / مطلوب ${sum.bags}.`;
+    } else {
+      box.className = 'alert-banner ok';
+      box.innerHTML = `✓ المحمّل (<b>${loaded}</b> رغيف) يغطي جميع العملاء المنتظرين (<b>${sum.pending.length}</b> عميل = <b>${sum.totalLoaves}</b> رغيف)${diff > 0 ? ` • زيادة <b>${diff} رغيف</b>` : ''}. الشنط: محمّل ${loadedBags} / مطلوب ${sum.bags}.`;
+    }
+  };
+
+  window.fillTuktukNeeded = function(){
+    const sum = getTuktukPendingSummary();
+    const lInp = document.getElementById('tkLoadedLoaves');
+    const bInp = document.getElementById('tkLoadedBags');
+    if (lInp) lInp.value = String(sum.totalLoaves);
+    if (bInp) bInp.value = String(sum.bags);
+    window.previewTuktukDispatch();
+  };
+
+  window.dispatchTuktukRun = function(){
+    normalizeAndCarryoverLoyal();
+    const sum = getTuktukPendingSummary();
+    if (!sum.pending.length) {
+      toast('لا يوجد عملاء تكتك معلقون للصرف اليوم', 'warn');
+      return;
+    }
+    const driver = (document.getElementById('tkDriverName')?.value || '').trim() || 'تكتك التوزيع';
+    const loadedLoaves = Math.max(0, Math.floor(Number(document.getElementById('tkLoadedLoaves')?.value || sum.totalLoaves)));
+    const loadedBags = Math.max(0, Math.floor(Number(document.getElementById('tkLoadedBags')?.value || sum.bags)));
+    const t = todayISO();
+    const subPrice = Number(state.settings.subBreadPrice ?? 0.20);
+    const freePrice = Number(state.settings.freeBreadPrice ?? 2.00);
+    const bagPrice = Number(state.settings.bagPrice ?? 1.00);
+
+    let totalRunValue = 0;
+    let totalSub = 0;
+    let totalFree = 0;
+    let totalBags = 0;
+    sum.pending.forEach(c => {
+      const subQty = Math.max(0, Number(c.dailyQuota || 0));
+      const freeQty = Math.max(0, Number(c.dailyFreeBread || 0));
+      const addBag = Boolean(c.usesBag);
+      const val = Number(((subQty * subPrice) + (freeQty * freePrice) + (addBag ? bagPrice : 0)).toFixed(2));
+      const isDeferred = (c.billingCycle === 'شهري' || c.billingCycle === 'أسبوعي');
+      c.lastPickupDate = t;
+      c.monthlyUsed = Number(c.monthlyUsed || 0) + subQty;
+      if (addBag) { c.bagsUsedThisMonth = Number(c.bagsUsedThisMonth || 0) + 1; totalBags++; }
+      if (isDeferred && val > 0) c.debtBalance = Number((Number(c.debtBalance || 0) + val).toFixed(2));
+      addLoyalLog(c, `طلعة تكتك (${driver}): ${subQty} تموين${freeQty > 0 ? ` + ${freeQty} حر` : ''}${addBag ? ' + شنطة' : ''} (${isDeferred ? 'آجل ' + c.billingCycle : 'نقدي يومي'})`);
+      totalSub += subQty;
+      totalFree += freeQty;
+      totalRunValue += val;
+    });
+
+    state.orders.unshift({
+      id: state.nextOrderId++,
+      iso_date: t,
+      created_at: new Date().toLocaleString('ar-EG'),
+      orderType: 'دليفري',
+      customer: `طلعة تكتك: ${driver} (${sum.pending.length} عميل)`,
+      payment: 'آجل (شكك)',
+      subTotal: Number(totalRunValue.toFixed(2)),
+      discount: 0,
+      delivery: 0,
+      total: Number(totalRunValue.toFixed(2)),
+      paid: 0,
+      balanceDue: Number(totalRunValue.toFixed(2)),
+      loavesIssued: totalSub + totalFree,
+      items: [
+        ...(totalSub > 0 ? [{ name: 'خبز مدعم (دليفري تكتك)', price: subPrice, qty: totalSub, category: 'خبز مدعم' }] : []),
+        ...(totalFree > 0 ? [{ name: 'عيش حر (دليفري تكتك)', price: freePrice, qty: totalFree, category: 'مخبوزات حرة' }] : []),
+        ...(totalBags > 0 ? [{ name: 'كيس / شنطة (دليفري)', price: bagPrice, qty: totalBags, category: 'مستلزمات' }] : [])
+      ],
+      status: 'completed'
+    });
+
+    state.tuktukRuns.unshift({
+      id: state.nextTuktukRunId++,
+      iso_date: t,
+      created_at: new Date().toLocaleString('ar-EG'),
+      driver,
+      customersCount: sum.pending.length,
+      loadedLoaves,
+      neededLoaves: totalSub + totalFree,
+      subLoaves: totalSub,
+      freeLoaves: totalFree,
+      bags: loadedBags || totalBags,
+      totalValue: Number(totalRunValue.toFixed(2))
+    });
+
+    saveState();
+    playBeep(760, 0.16);
+    renderAll();
+    toast(`تم تسجيل طلعة «${driver}» وصرف ${sum.pending.length} عميل (${totalSub + totalFree} رغيف) ✓`, 'ok');
+  };
+
+  function renderTuktukTab(){
+    const sum = getTuktukPendingSummary();
+    const elC = document.getElementById('tkStatCustomers');
+    if (elC) elC.textContent = `${sum.pending.length} / ${sum.deliveryAll.length}`;
+    const elS = document.getElementById('tkStatSubLoaves');
+    if (elS) elS.textContent = `${sum.subLoaves} رغيف`;
+    const elF = document.getElementById('tkStatFreeLoaves');
+    if (elF) elF.textContent = `${sum.freeLoaves} رغيف`;
+    const elB = document.getElementById('tkStatBags');
+    if (elB) elB.textContent = `${sum.bags} شنطة`;
+    const elD = document.getElementById('tkStatDebt');
+    if (elD) elD.textContent = money(sum.totalDebt);
+    const elBadge = document.getElementById('tkNeededTotalBadge');
+    if (elBadge) elBadge.textContent = String(sum.totalLoaves);
+
+    window.previewTuktukDispatch();
+
+    const filter = document.getElementById('tkCycleFilter')?.value || 'الكل';
+    const rows = sum.deliveryAll.filter(c => filter === 'الكل' || (c.billingCycle || 'شهري') === filter);
+    const cWrap = document.getElementById('tkCustomersTableWrap');
+    if (cWrap) {
+      if (!rows.length) {
+        cWrap.innerHTML = '<div class="muted" style="padding:14px">لا يوجد عملاء مضافين لخط دليفري التكتك بعد. اضغط زر «تكتك» بجانب أي عميل في تبويب العملاء الدائمين.</div>';
+      } else {
+        cWrap.innerHTML = `
+          <table>
+            <thead><tr><th>الكود</th><th>العميل</th><th>الدفع</th><th>تموين + حر</th><th>الشنط هذا الشهر</th><th>الآجل</th><th>إجراءات</th></tr></thead>
+            <tbody>
+              ${rows.map(c => `
+                <tr>
+                  <td><span class="badge badge-blue">${esc(c.code)}</span></td>
+                  <td><b>${esc(c.name)}</b></td>
+                  <td><span class="badge badge-gray">${esc(c.billingCycle || 'شهري')}</span></td>
+                  <td>${c.dailyQuota} تموين + <b>${Number(c.dailyFreeBread || 0)}</b> حر</td>
+                  <td>${c.usesBag ? `${Number(c.bagsUsedThisMonth || 0)} شنطة` : '<span class="muted">بدون</span>'}</td>
+                  <td><b class="${Number(c.debtBalance || 0) > 0 ? 'red' : 'green'}">${money(c.debtBalance || 0)}</b></td>
+                  <td>
+                    <div class="row" style="gap:4px">
+                      ${Number(c.debtBalance || 0) > 0 ? `<button type="button" class="btn btn-sm btn-primary" data-action="openSettleDebtModal" data-arg="${c.id}">تسديد</button>` : ''}
+                      <button type="button" class="btn btn-sm btn-secondary" data-action="toggleLoyalDelivery" data-arg="${c.id}">إزالة</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+
+    const rWrap = document.getElementById('tkRunsTableWrap');
+    if (rWrap) {
+      if (!(state.tuktukRuns || []).length) {
+        rWrap.innerHTML = '<div class="muted" style="padding:14px">لا توجد طلعات تكتك مسجلة بعد.</div>';
+      } else {
+        rWrap.innerHTML = `
+          <table>
+            <thead><tr><th>#</th><th>السائق</th><th>العملاء</th><th>المحمّل / المطلوب</th><th>الشنط</th><th>القيمة</th><th>التاريخ</th></tr></thead>
+            <tbody>
+              ${state.tuktukRuns.map(r => `
+                <tr>
+                  <td>#${r.id}</td>
+                  <td><b>${esc(r.driver)}</b></td>
+                  <td>${r.customersCount} عميل</td>
+                  <td>${r.loadedLoaves} / <b>${r.neededLoaves}</b> (${r.subLoaves} تموين + ${r.freeLoaves} حر)</td>
+                  <td>${r.bags}</td>
+                  <td><b>${money(r.totalValue)}</b></td>
+                  <td><small>${esc(r.created_at)}</small></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+  }
+
+  /* ================== حساب المعجن وحلل العجين (الشكاير والطاولات) ================== */
+  function getTodayFlourQuota(){
+    const t = todayISO();
+    if (state.flourQuotaDate === t && Number(state.flourQuotaToday) >= 0) {
+      return Number(state.flourQuotaToday);
+    }
+    return Number(state.settings.defaultFlourQuota ?? 5);
+  }
+
+  window.saveFlourQuotaToday = function(){
+    const q = Math.max(0, Number(document.getElementById('mxFlourQuota')?.value || 0));
+    state.flourQuotaDate = todayISO();
+    state.flourQuotaToday = q;
+    saveState();
+    renderDoughMixer();
+    toast(`تم حفظ حصة شكاير اليوم (${q} شيكارة) ✓`, 'ok');
+  };
+
+  window.previewDoughBatch = function(){
+    const el = document.getElementById('mxPreviewAlert');
+    if (!el) return;
+    const quota = Math.max(0, Number(document.getElementById('mxFlourQuota')?.value || getTodayFlourQuota()));
+    const sacks = Math.max(0.5, Number(document.getElementById('mxBatchSacks')?.value || 2.5));
+    const trays = Math.max(1, Math.floor(Number(document.getElementById('mxBatchTrays')?.value || 100)));
+    const loavesPerTray = Math.max(1, Math.floor(Number(document.getElementById('mxLoavesPerTray')?.value || 20)));
+    const totalLoaves = trays * loavesPerTray;
+    const usedToday = (state.doughBatches || []).filter(b => b.iso_date === todayISO()).reduce((s, b) => s + Number(b.sacks || 0), 0);
+    const remAfter = quota - (usedToday + sacks);
+    const possibleBowls = sacks > 0 ? Math.floor(Math.max(0, quota - usedToday) / sacks * 10) / 10 : 0;
+    el.className = remAfter < 0 ? 'alert-banner warn' : 'alert-banner info';
+    el.innerHTML = `إنتاج هذه الحلة: <b>${trays} طاولة × ${loavesPerTray} رغيف = ${totalLoaves} رغيف</b> (${sacks} شيكارة) • المتاح قبل التسجيل: <b>${possibleBowls} حلة</b> تقريباً${remAfter < 0 ? ` • <b class="red">تجاوز الحصة بـ ${Math.abs(remAfter)} شيكارة!</b>` : ` • المتبقي بعد التسجيل: <b>${remAfter} شيكارة</b>`}`;
+  };
+
+  window.addDoughBatch = function(){
+    const t = todayISO();
+    const quota = Math.max(0, Number(document.getElementById('mxFlourQuota')?.value || getTodayFlourQuota()));
+    const sacks = Math.max(0.5, Number(document.getElementById('mxBatchSacks')?.value || 2.5));
+    const trays = Math.max(1, Math.floor(Number(document.getElementById('mxBatchTrays')?.value || 100)));
+    const loavesPerTray = Math.max(1, Math.floor(Number(document.getElementById('mxLoavesPerTray')?.value || 20)));
+    const totalLoaves = trays * loavesPerTray;
+    const note = (document.getElementById('mxBatchNote')?.value || '').trim();
+    const prodId = Number(document.getElementById('mxTargetProduct')?.value || 0);
+
+    state.flourQuotaDate = t;
+    state.flourQuotaToday = quota;
+    state.doughBatches.unshift({
+      id: state.nextBatchId++,
+      iso_date: t,
+      created_at: new Date().toLocaleString('ar-EG'),
+      sacks,
+      trays,
+      loavesPerTray,
+      totalLoaves,
+      prodId: prodId || null,
+      note
+    });
+
+    if (prodId) {
+      const prod = state.products.find(p => p.id === prodId);
+      if (prod) prod.stock = Number(prod.stock || 0) + totalLoaves;
+    }
+
+    const noteEl = document.getElementById('mxBatchNote'); if (noteEl) noteEl.value = '';
+    saveState();
+    playBeep(760, 0.14);
+    renderAll();
+    toast(`تم تسجيل حلة عجين: ${trays} طاولة = ${totalLoaves} رغيف (${sacks} شيكارة) ✓`, 'ok');
+  };
+
+  window.deleteDoughBatch = function(id){
+    const numId = Number(id);
+    requireAdmin(() => {
+      const b = (state.doughBatches || []).find(x => x.id === numId);
+      if (b && b.prodId) {
+        const prod = state.products.find(p => p.id === b.prodId);
+        if (prod) prod.stock = Math.max(0, Number(prod.stock || 0) - Number(b.totalLoaves || 0));
+      }
+      state.doughBatches = (state.doughBatches || []).filter(x => x.id !== numId);
+      saveState();
+      renderAll();
+      toast('تم حذف حلة العجين', 'ok');
+    }, 'حذف حلة عجين يتطلب وضع المدير');
+  };
+
+  function renderDoughMixer(){
+    const t = todayISO();
+    const quota = getTodayFlourQuota();
+    const todayBatches = (state.doughBatches || []).filter(b => b.iso_date === t);
+    const usedSacks = todayBatches.reduce((s, b) => s + Number(b.sacks || 0), 0);
+    const remSacks = quota - usedSacks;
+    const totalTrays = todayBatches.reduce((s, b) => s + Number(b.trays || 0), 0);
+    const totalLoaves = todayBatches.reduce((s, b) => s + Number(b.totalLoaves || 0), 0);
+
+    const qInp = document.getElementById('mxFlourQuota');
+    if (qInp && document.activeElement !== qInp) qInp.value = String(quota);
+
+    const elQ = document.getElementById('mxStatQuota'); if (elQ) elQ.textContent = `${quota} شيكارة`;
+    const elU = document.getElementById('mxStatUsedSacks'); if (elU) elU.textContent = `${usedSacks} شيكارة`;
+    const elR = document.getElementById('mxStatRemSacks');
+    if (elR) {
+      elR.textContent = `${remSacks} شيكارة`;
+      elR.className = remSacks >= 0 ? 'green' : 'red';
+    }
+    const elT = document.getElementById('mxStatTotals'); if (elT) elT.textContent = `${totalTrays} طاولة • ${totalLoaves} رغيف`;
+    const elB = document.getElementById('mxTodayLoavesBadge'); if (elB) elB.textContent = String(totalLoaves);
+
+    const sel = document.getElementById('mxTargetProduct');
+    if (sel) {
+      const prevVal = sel.value;
+      sel.innerHTML = '<option value="">— حساب المعجن فقط —</option>' +
+        state.products.map(p => `<option value="${p.id}">${esc(p.name)} (الحالي: ${p.stock})</option>`).join('');
+      if (prevVal) sel.value = prevVal;
+    }
+
+    window.previewDoughBatch();
+
+    const wrap = document.getElementById('mxBatchesTableWrap');
+    if (!wrap) return;
+    if (!todayBatches.length) {
+      wrap.innerHTML = '<div class="muted" style="padding:12px">لم تُسجّل أي حلة عجين اليوم بعد.</div>';
+      return;
+    }
+    wrap.innerHTML = `
+      <table>
+        <thead><tr><th>#</th><th>الشكاير</th><th>الطاولات × الأرغفة</th><th>إجمالي الأرغفة</th><th>ملاحظة</th><th>الوقت</th><th></th></tr></thead>
+        <tbody>
+          ${todayBatches.map(b => `
+            <tr>
+              <td>#${b.id}</td>
+              <td><b>${b.sacks}</b> شيكارة</td>
+              <td>${b.trays} × ${b.loavesPerTray}</td>
+              <td><b class="green">${b.totalLoaves} رغيف</b></td>
+              <td>${esc(b.note || '-')}</td>
+              <td><small>${esc(b.created_at)}</small></td>
+              <td><button type="button" class="btn btn-sm btn-danger" data-action="deleteDoughBatch" data-arg="${b.id}">حذف</button></td>
+            </tr>
+          `).join('')}
         </tbody>
       </table>
     `;
@@ -2223,7 +3276,8 @@ input, select, textarea{
 
   window.settleWorkerDay = function(workerId){
     normalizeWorkersToday();
-    const w = state.workers.find(x => x.id === workerId);
+    const wId = Number(workerId);
+    const w = state.workers.find(x => x.id === wId);
     if (!w) return;
     const rem = Number(w.dailyWage || 0) - Number(w.drawnToday || 0);
     if (rem > 0) {
@@ -2243,8 +3297,9 @@ input, select, textarea{
   };
 
   window.deleteWorker = function(workerId){
+    const wId = Number(workerId);
     requireAdmin(() => {
-      state.workers = state.workers.filter(w => w.id !== workerId);
+      state.workers = state.workers.filter(w => w.id !== wId);
       saveState();
       renderAll();
       toast('تم حذف الصنايعي', 'ok');
@@ -3075,7 +4130,7 @@ input, select, textarea{
       try {
         const parsed = JSON.parse(reader.result);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid JSON');
-        const arrayFields = ['branches','products','orders','expenses','parkedOrders','loyalCustomers','workers','workerDraws'];
+        const arrayFields = ['branches','products','orders','expenses','parkedOrders','loyalCustomers','workers','workerDraws','doughBatches','tuktukRuns'];
         for (const key of arrayFields) {
           if (parsed[key] !== undefined && !Array.isArray(parsed[key])) throw new Error(`Invalid ${key}`);
         }
@@ -3326,6 +4381,9 @@ input, select, textarea{
     document.getElementById('setStoreName').value = s.storeName || '';
     document.getElementById('setStoreSub').value = s.storeSub || '';
     document.getElementById('setSubBreadPrice').value = s.subBreadPrice ?? 0.20;
+    const fpEl = document.getElementById('setFreeBreadPrice'); if (fpEl) fpEl.value = s.freeBreadPrice ?? 2.00;
+    const bpEl = document.getElementById('setBagPrice'); if (bpEl) bpEl.value = s.bagPrice ?? 1.00;
+    const fqEl = document.getElementById('setDefaultFlourQuota'); if (fqEl) fqEl.value = s.defaultFlourQuota ?? 5;
     document.getElementById('setPhone').value = s.phone || '';
     document.getElementById('setAddress').value = s.address || '';
     document.getElementById('setDelivery').value = s.deliveryFee ?? 15;
@@ -3341,6 +4399,9 @@ input, select, textarea{
         storeName: document.getElementById('setStoreName').value.trim() || 'قبعة القش',
         storeSub: document.getElementById('setStoreSub').value.trim() || 'كاشير الفرن البلدي المدعم وإدارة المحل',
         subBreadPrice: Math.max(0, Number(document.getElementById('setSubBreadPrice').value ?? 0.20)),
+        freeBreadPrice: Math.max(0, Number(document.getElementById('setFreeBreadPrice')?.value ?? 2.00)),
+        bagPrice: Math.max(0, Number(document.getElementById('setBagPrice')?.value ?? 1.00)),
+        defaultFlourQuota: Math.max(0, Number(document.getElementById('setDefaultFlourQuota')?.value ?? 5)),
         phone: document.getElementById('setPhone').value.trim(),
         address: document.getElementById('setAddress').value.trim(),
         deliveryFee: Math.max(0, Number(document.getElementById('setDelivery').value || 0)),
@@ -3476,6 +4537,10 @@ input, select, textarea{
     renderCart();
     renderLoyalCashierBanner();
     renderLoyalCustomers();
+    renderTuktukTab();
+    renderDoughMixer();
+    window.previewQuickPickup();
+    renderBreadShortageAlert();
     renderWorkersTab();
     renderProductsTable();
     renderSales();
@@ -3575,7 +4640,6 @@ input, select, textarea{
   };
 
   let subscriptionUnlocked = false;
-  let currentAccount = null; // { username, role: 'owner'|'user', displayName }
   let cloudOwnerAuth = null; // { username, password } — محفوظ في الذاكرة فقط أثناء الجلسة
   let cloudUsersCache = [];
   let cloudServerDate = null;
@@ -3850,9 +4914,8 @@ input, select, textarea{
           }
           cloudOwnerAuth = { username, password };
           cloudCacheSave(r.account, password);
-          currentAccount = { username: r.account.username, role: 'owner', displayName: 'الحساب الرئيسي' };
           subscriptionUnlocked = true;
-          updateOwnerHeaderBtn();
+          switchAccountWorkspace({ username: r.account.username, role: 'owner', displayName: 'الحساب الرئيسي' });
           wrap.remove();
           toast('تم إنشاء الحساب الرئيسي على السحابة ✓ اضغط «👥 الحسابات» لإضافة العملاء.', 'ok');
         } catch (err) {
@@ -3863,9 +4926,8 @@ input, select, textarea{
       }
       const next = { owner: { username, password, createdAt: todayISO() }, users: [] };
       if (!accountsSave(next)) return;
-      currentAccount = { username, role: 'owner', displayName: 'الحساب الرئيسي' };
       subscriptionUnlocked = true;
-      updateOwnerHeaderBtn();
+      switchAccountWorkspace({ username, role: 'owner', displayName: 'الحساب الرئيسي' });
       wrap.remove();
       toast('تم إنشاء الحساب الرئيسي. اضغط «👥 الحسابات» لإضافة حسابات العملاء.', 'ok');
     };
@@ -3892,13 +4954,12 @@ input, select, textarea{
           } else {
             cloudOwnerAuth = null;
           }
-          currentAccount = {
+          subscriptionUnlocked = true;
+          switchAccountWorkspace({
             username: r.account.username,
             role: r.account.role,
             displayName: r.account.displayName || r.account.username
-          };
-          subscriptionUnlocked = true;
-          updateOwnerHeaderBtn();
+          });
           wrap.remove();
           toast(currentAccount.role === 'owner'
             ? 'مرحباً بك في الحساب الرئيسي (سحابي) ☁️ اضغط «👥 الحسابات» لإدارة العملاء.'
@@ -3909,9 +4970,8 @@ input, select, textarea{
             const digest = offlinePassDigest(u + ':' + pw);
             if (cached && cached.username === u && cached.passHash === digest && cached.active !== false && (cached.role === 'owner' || todayISO() <= cached.endDate)) {
               if (cached.role === 'owner') cloudOwnerAuth = { username: cached.username, password: pw };
-              currentAccount = { username: cached.username, role: cached.role, displayName: cached.displayName || cached.username };
               subscriptionUnlocked = true;
-              updateOwnerHeaderBtn();
+              switchAccountWorkspace({ username: cached.username, role: cached.role, displayName: cached.displayName || cached.username });
               wrap.remove();
               toast('تم الدخول بالوضع المؤقت بدون إنترنت (أوفلاين) 📴', 'warn');
               return;
@@ -3926,9 +4986,8 @@ input, select, textarea{
       }
       const cur = accountsRead();
       if (cur.owner && u === cur.owner.username && pw === cur.owner.password) {
-        currentAccount = { username: cur.owner.username, role: 'owner', displayName: 'الحساب الرئيسي' };
         subscriptionUnlocked = true;
-        updateOwnerHeaderBtn();
+        switchAccountWorkspace({ username: cur.owner.username, role: 'owner', displayName: 'الحساب الرئيسي' });
         wrap.remove();
         toast('مرحباً بك في الحساب الرئيسي. يمكنك إدارة الحسابات من زر «👥 الحسابات».', 'ok');
         return;
@@ -3937,9 +4996,8 @@ input, select, textarea{
       if (!user) { msg('اسم المستخدم أو كلمة المرور غير صحيحة.'); return; }
       if (user.active === false) { msg('هذا الحساب موقوف مؤقتاً. تواصل مع الإدارة.'); return; }
       if (todayISO() > user.endDate) { msg('انتهى اشتراك هذا الحساب بتاريخ ' + user.endDate + '. تواصل مع الإدارة للتجديد.'); return; }
-      currentAccount = { username: user.username, role: 'user', displayName: user.displayName || user.username };
       subscriptionUnlocked = true;
-      updateOwnerHeaderBtn();
+      switchAccountWorkspace({ username: user.username, role: 'user', displayName: user.displayName || user.username });
       wrap.remove();
       toast('تم تسجيل الدخول بنجاح (' + currentAccount.displayName + ').', 'ok');
     };
@@ -4490,8 +5548,7 @@ input, select, textarea{
     cloudUsersCache = [];
     closeModal();
     subscriptionUnlocked = false;
-    currentAccount = null;
-    updateOwnerHeaderBtn();
+    switchAccountWorkspace(null);
     subscriptionScreen();
   };
 

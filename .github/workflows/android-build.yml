@@ -7,6 +7,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -33,9 +36,28 @@ jobs:
       - name: Build Debug APK
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
 
-      - name: Upload Debug APK
+      - name: Prepare named APK
+        run: |
+          VER="$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)"
+          echo "APP_VERSION=$VER" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/debug/app-debug.apk "Qob3etAlQashPOS-v${VER}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "Qob3etAlQashPOS-latest.apk"
+
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: qob3et-alqash-pos-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Publish Direct APK Release (on main push)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: قبعة القش POS v${{ env.APP_VERSION }}
+          body: رابط تحميل وتثبيت مباشر لملف APK (اضغط على `Qob3etAlQashPOS-v${{ env.APP_VERSION }}.apk` للتنزيل والتثبيت مباشرة على أندرويد).
+          files: |
+            Qob3etAlQashPOS-v${{ env.APP_VERSION }}.apk
+            Qob3etAlQashPOS-latest.apk
+          make_latest: true
